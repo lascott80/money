@@ -43,6 +43,9 @@ interface TransactionTableProps {
   showAccountColumn?: boolean;
   showRunningBalance?: boolean;
   showSummaryBar?: boolean;
+  selectionMode?: boolean;
+  onExitSelectionMode?: () => void;
+  onOpenFullAdd?: () => void;
   defaultAccountId?: number | null;
   accounts: Account[];
   categoryGroups: CategoryGroup[];
@@ -162,12 +165,22 @@ function CategoryBadge({
       </button>
     );
   }
-  if (
-    tx.payee === 'Starting Balance' ||
-    tx.payee === 'Reconciliation Balance Adjustment' ||
-    tx.account_on_budget === 0
-  ) {
-    return <span className="text-[11px] text-slate-400">—</span>;
+  if (tx.payee === 'Starting Balance') {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100/90 text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
+        Opening Balance
+      </span>
+    );
+  }
+  if (tx.payee === 'Reconciliation Balance Adjustment') {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100/90 text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
+        Reconciliation
+      </span>
+    );
+  }
+  if (tx.account_on_budget === 0) {
+    return <span className="text-[11px] text-slate-400">Tracking</span>;
   }
   return (
     <button
@@ -274,6 +287,9 @@ export function TransactionTable({
   showAccountColumn = false,
   showRunningBalance = false,
   showSummaryBar = false,
+  selectionMode = false,
+  onExitSelectionMode,
+  onOpenFullAdd,
   defaultAccountId,
   accounts,
   categoryGroups,
@@ -718,9 +734,11 @@ export function TransactionTable({
     tx.payee !== 'Starting Balance' &&
     tx.payee !== 'Reconciliation Balance Adjustment';
 
-  // Checkbox + Flag + [Account] + [!isDateGrouped ? Date] + Payee + Category + Memo + Outflow + Inflow + [Balance] + C
+  // Show checkboxes when selectionMode is active, items are selected, or on desktop (lg+)
+  const showCheckboxCol = selectionMode || selectedIds.size > 0;
   const colSpan =
-    8 +
+    7 +
+    (showCheckboxCol ? 1 : 0) +
     (showAccountColumn ? 1 : 0) +
     (!isDateGrouped ? 1 : 0) +
     (showRunningBalance ? 1 : 0);
@@ -733,26 +751,32 @@ export function TransactionTable({
     const dotColor = tx.group_name ? groupColorByName.get(tx.group_name) : undefined;
     const isEditingCat = editingCatTxId === tx.id;
     const catCurrentVal = tx.is_income ? 'income' : tx.category_id ? String(tx.category_id) : '';
+    const isSystemRow =
+      tx.payee === 'Starting Balance' || tx.payee === 'Reconciliation Balance Adjustment';
 
     return (
       <tr
         key={tx.id}
         onClick={() => onEditTransaction(tx)}
-        className={`transition cursor-pointer ${
+        className={`group/tr transition cursor-pointer ${
           isSelected
             ? 'bg-[#EEF2FF]/80 dark:bg-[#1B2444]/60'
-            : 'hover:bg-[#F4F6FA] dark:hover:bg-slate-800/40'
+            : isSystemRow
+              ? 'bg-slate-50/45 dark:bg-slate-900/25 hover:bg-[#F4F6FA] dark:hover:bg-slate-800/40'
+              : 'hover:bg-[#F4F6FA] dark:hover:bg-slate-800/40'
         }`}
       >
-        <td className="py-2.5 pl-4 pr-1" onClick={(e) => toggleRowSelected(e, tx.id)}>
-          <input
-            type="checkbox"
-            checked={isSelected}
-            onChange={() => {}}
-            className="h-3.5 w-3.5 accent-[#3B5EDA] rounded cursor-pointer"
-          />
-        </td>
-        <td className="py-2.5 px-1 text-center relative">
+        {showCheckboxCol && (
+          <td className="py-2.5 pl-4 pr-1" onClick={(e) => toggleRowSelected(e, tx.id)}>
+            <input
+              type="checkbox"
+              checked={isSelected}
+              onChange={() => {}}
+              className="h-3.5 w-3.5 accent-[#3B5EDA] rounded cursor-pointer"
+            />
+          </td>
+        )}
+        <td className={`py-2.5 text-center relative ${showCheckboxCol ? 'px-1' : 'pl-3 pr-1'}`}>
           <button
             type="button"
             onClick={(e) => {
@@ -760,11 +784,13 @@ export function TransactionTable({
               setFlagPopoverId((cur) => (cur === tx.id ? null : tx.id));
             }}
             title={flagMeta ? `${flagMeta.label} flag` : 'Add flag'}
-            className="p-0.5 rounded hover:bg-slate-200/70 dark:hover:bg-slate-700 cursor-pointer"
+            className={`p-1 rounded hover:bg-slate-200/70 dark:hover:bg-slate-700 transition cursor-pointer ${
+              flagMeta ? 'opacity-100' : 'opacity-0 group-hover/tr:opacity-100 focus:opacity-100'
+            }`}
           >
             <Flag
               className={`w-3.5 h-3.5 ${
-                flagMeta ? flagMeta.textClass : 'text-slate-200 dark:text-slate-700 hover:text-slate-400'
+                flagMeta ? flagMeta.textClass : 'text-slate-300 dark:text-slate-600 hover:text-slate-500'
               }`}
               fill={flagMeta ? 'currentColor' : 'none'}
             />
@@ -810,7 +836,13 @@ export function TransactionTable({
           </td>
         )}
         <td className="py-2.5 px-2 max-w-[260px]">
-          <div className="font-semibold text-slate-900 dark:text-slate-100 truncate flex items-center gap-1.5">
+          <div
+            className={`truncate flex items-center gap-1.5 ${
+              isSystemRow
+                ? 'font-medium text-slate-600 dark:text-slate-300'
+                : 'font-semibold text-slate-900 dark:text-slate-100'
+            }`}
+          >
             {tx.transfer_account_id && (
               <ArrowLeftRight className="w-3.5 h-3.5 text-[#3B5EDA] shrink-0" />
             )}
@@ -860,15 +892,15 @@ export function TransactionTable({
         <td className="py-2.5 px-2 text-slate-500 dark:text-slate-400 hidden xl:table-cell max-w-[220px] truncate">
           {tx.memo}
         </td>
-        <td className="py-2.5 px-2 text-right tabular-nums font-medium text-slate-800 dark:text-slate-100">
+        <td className="py-2.5 pl-2 pr-3 text-right tabular-nums font-medium text-slate-800 dark:text-slate-100">
           {isOutflow ? formatCurrency(Math.abs(tx.amount)) : ''}
         </td>
-        <td className="py-2.5 px-2 text-right tabular-nums font-semibold text-[#116A36] dark:text-emerald-400">
+        <td className="py-2.5 pl-2 pr-4 text-right tabular-nums font-semibold text-[#116A36] dark:text-emerald-400">
           {isInflow ? formatCurrency(tx.amount) : ''}
         </td>
         {showRunningBalance && (
           <td
-            className={`py-2.5 px-2 text-right tabular-nums text-xs font-semibold ${
+            className={`py-2.5 pl-2 pr-4 text-right tabular-nums text-xs font-semibold ${
               (tx.running_balance ?? 0) < 0
                 ? 'text-[#B91C1C] dark:text-red-400'
                 : 'text-slate-500 dark:text-slate-400'
@@ -877,7 +909,7 @@ export function TransactionTable({
             {tx.running_balance !== undefined ? formatCurrency(tx.running_balance) : '—'}
           </td>
         )}
-        <td className="py-2.5 pl-2 pr-4 text-center">
+        <td className="py-2.5 pl-1 pr-4 text-center">
           <ClearedToggleButton status={tx.status} onClick={(e) => onToggleCleared(e, tx)} />
         </td>
       </tr>
@@ -1012,7 +1044,7 @@ export function TransactionTable({
 
   return (
     <div
-      className="bg-white dark:bg-[#0F1219] border-t border-slate-200 dark:border-slate-800"
+      className="bg-white dark:bg-[#0F1219] sm:mx-4 md:mx-6 sm:my-4 sm:rounded-xl sm:border sm:border-slate-200/90 dark:sm:border-slate-800 sm:shadow-2xs overflow-hidden"
       onClick={() => setFlagPopoverId(null)}
     >
       {/* Filtered Summary Strip */}
@@ -1174,7 +1206,10 @@ export function TransactionTable({
 
             <button
               type="button"
-              onClick={() => setSelectedIds(new Set())}
+              onClick={() => {
+                setSelectedIds(new Set());
+                onExitSelectionMode?.();
+              }}
               className="p-1 rounded-md hover:bg-white/15 cursor-pointer"
               title="Clear selection"
             >
@@ -1189,29 +1224,34 @@ export function TransactionTable({
         <table className="w-full border-collapse text-left">
           <thead>
             <tr className="bg-[#F7F8FA] dark:bg-[#141824] border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">
-              <th className="py-2.5 pl-4 pr-1 w-[34px]">
-                <input
-                  type="checkbox"
-                  checked={allSelected}
-                  onChange={toggleSelectAll}
-                  aria-label="Select all transactions"
-                  className="h-3.5 w-3.5 accent-[#3B5EDA] rounded cursor-pointer"
-                />
-              </th>
-              <th className="py-2.5 px-1 w-[30px] text-center" title="Flag">
-                <Flag className="w-3 h-3 mx-auto opacity-60" />
+              {showCheckboxCol && (
+                <th className="py-2.5 pl-4 pr-1 w-[34px]">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={toggleSelectAll}
+                    aria-label="Select all transactions"
+                    className="h-3.5 w-3.5 accent-[#3B5EDA] rounded cursor-pointer"
+                  />
+                </th>
+              )}
+              <th
+                className={`py-2.5 w-[28px] text-center ${showCheckboxCol ? 'px-1' : 'pl-3 pr-1'}`}
+                title="Flag"
+              >
+                <Flag className="w-3 h-3 mx-auto opacity-40" />
               </th>
               {showAccountColumn && <th className="py-2.5 px-2 font-bold w-[132px]">Account</th>}
               {!isDateGrouped && <SortHeader field="date" label="Date" className="px-2 w-[90px]" />}
               <SortHeader field="payee" label="Payee" className="px-2" />
               <SortHeader field="category" label="Category" className="px-2 w-[184px] md:w-[204px]" />
               <th className="py-2.5 px-2 font-bold hidden xl:table-cell">Memo</th>
-              <SortHeader field="outflow" label="Outflow" className="px-2 text-right w-[94px] md:w-[106px]" />
-              <SortHeader field="inflow" label="Inflow" className="px-2 text-right w-[94px] md:w-[106px]" />
+              <SortHeader field="outflow" label="Outflow" className="pl-2 pr-3 text-right w-[104px]" />
+              <SortHeader field="inflow" label="Inflow" className="pl-2 pr-4 text-right w-[104px]" />
               {showRunningBalance && (
-                <th className="py-2.5 px-2 font-bold text-right w-[104px]">Balance</th>
+                <th className="py-2.5 pl-2 pr-4 font-bold text-right w-[108px]">Balance</th>
               )}
-              <SortHeader field="status" label="C" className="pl-2 pr-4 text-center w-[44px]" />
+              <SortHeader field="status" label="C" className="pl-1 pr-4 text-center w-[48px]" />
             </tr>
           </thead>
 
@@ -1223,8 +1263,8 @@ export function TransactionTable({
                   onKeyDown={handleInlineKeyDown}
                   className="bg-[#EEF2FF] dark:bg-[#1B2444] border-b border-[#3B5EDA]/30"
                 >
-                  <td className="py-2 pl-4 pr-1" />
-                  <td className="py-2 px-1 text-center">
+                  {showCheckboxCol && <td className="py-2 pl-4 pr-1" />}
+                  <td className={`py-2 text-center ${showCheckboxCol ? 'px-1' : 'pl-3 pr-1'}`}>
                     <button
                       type="button"
                       onClick={() => {
@@ -1363,8 +1403,24 @@ export function TransactionTable({
                 <tr className="bg-[#EEF2FF]/70 dark:bg-[#1B2444]/70 border-b border-[#3B5EDA]/30">
                   <td colSpan={colSpan} className="px-4 py-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="text-xs text-red-600 dark:text-red-400 font-medium">
-                        {inlineError}
+                      <div className="flex items-center gap-3">
+                        {onOpenFullAdd && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onCloseInlineAdd();
+                              onOpenFullAdd();
+                            }}
+                            className="text-xs font-semibold text-[#3B5EDA] dark:text-[#8CA4FF] hover:underline cursor-pointer"
+                          >
+                            Need Splits or Transfer? Open Full Sheet →
+                          </button>
+                        )}
+                        {inlineError && (
+                          <span className="text-xs text-red-600 dark:text-red-400 font-medium">
+                            {inlineError}
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-2">
                         <button
@@ -1426,15 +1482,20 @@ export function TransactionTable({
                             {group.items.length}
                           </span>
                         </button>
-                        <span
-                          className={`font-bold tabular-nums ${
-                            group.net > 0
-                              ? 'text-[#116A36] dark:text-emerald-400'
-                              : 'text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          {formatCurrency(group.net, { showSign: group.net > 0 })}
-                        </span>
+                        <div className="flex items-center gap-1.5 pr-10 tabular-nums">
+                          <span className="text-[10px] uppercase tracking-wider font-semibold text-slate-400">
+                            Net
+                          </span>
+                          <span
+                            className={`font-bold ${
+                              group.net > 0
+                                ? 'text-[#116A36] dark:text-emerald-400'
+                                : 'text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {formatCurrency(group.net, { showSign: group.net > 0 })}
+                          </span>
+                        </div>
                       </div>
                     </td>
                   </tr>
@@ -1446,6 +1507,19 @@ export function TransactionTable({
             )}
           </tbody>
         </table>
+
+        {/* Grounded Register Footer */}
+        {!loading && sortedTransactions.length > 0 && (
+          <div className="px-4 py-2.5 bg-[#F7F8FA]/80 dark:bg-[#141824] border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
+            <span>
+              Showing {sortedTransactions.length} transaction
+              {sortedTransactions.length === 1 ? '' : 's'} · End of register
+            </span>
+            <span className="hidden md:inline">
+              Click any category badge to recategorize inline
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Mobile Date-Grouped Register List (< sm, iPhone) with Swipe Actions */}

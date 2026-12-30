@@ -19,6 +19,8 @@ import {
   GripVertical,
   SlidersHorizontal,
   EyeOff,
+  MoreHorizontal,
+  CheckSquare,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { ACCOUNT_TYPE_GROUPS, ACCOUNT_TYPE_LABELS, formatCurrency } from '../lib/format';
@@ -62,6 +64,8 @@ export function AccountsPage({
   const [statusFilter, setStatusFilter] = useState('');
   const [flagFilter, setFlagFilter] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [selectionMode, setSelectionMode] = useState(false);
   const [hideReconciled, setHideReconciled] = useState(() => localStorage.getItem('money_hide_reconciled') === '1');
   const [inlineAddOpen, setInlineAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -82,6 +86,8 @@ export function AccountsPage({
     setStatusFilter('');
     setFlagFilter('');
     setFiltersOpen(false);
+    setAccountMenuOpen(false);
+    setSelectionMode(false);
   }, [selectedAccountId]);
 
   const toggleHideReconciled = () => {
@@ -154,47 +160,40 @@ export function AccountsPage({
 
   // Single Account YNAB Register View
   if (selectedAccount) {
+    const unclearedNeg = selectedAccount.uncleared_balance < 0;
+    const activeFilterCount = [statusFilter, flagFilter, hideReconciled ? '1' : ''].filter(Boolean).length;
+
     return (
-      <div className="flex flex-col h-full min-h-0">
-        {/* Account Header & YNAB Balance Equation */}
-        <header className="shrink-0 bg-white dark:bg-[#0F1219] border-b border-slate-200 dark:border-slate-800 px-4 md:px-6 py-3 space-y-3">
+      <div
+        className="flex flex-col h-full min-h-0 bg-[#F7F8FA] dark:bg-[#111520]"
+        onClick={() => {
+          if (accountMenuOpen) setAccountMenuOpen(false);
+          if (filtersOpen) setFiltersOpen(false);
+        }}
+      >
+        {/* Polished Account Header & Clean Balance Formula */}
+        <header className="shrink-0 bg-white dark:bg-[#0F1219] border-b border-slate-200 dark:border-slate-800 px-4 md:px-6 py-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-3 min-w-0">
               <button
                 onClick={() => onSelectAccount(null)}
-                className="lg:hidden h-8 px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                className="lg:hidden text-xs font-semibold text-[#3B5EDA] dark:text-[#7A94FF] hover:underline flex items-center gap-0.5 shrink-0 cursor-pointer"
               >
-                <ChevronLeft className="w-4 h-4" />
+                <ChevronLeft className="w-4 h-4 -ml-1" />
                 Accounts
               </button>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h1 className="text-lg md:text-xl font-bold tracking-tight truncate">
-                    {selectedAccount.name}
-                  </h1>
-                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 shrink-0">
-                    {ACCOUNT_TYPE_LABELS[selectedAccount.type]} ·{' '}
-                    {selectedAccount.on_budget ? 'Budget' : 'Tracking'}
-                  </span>
+                <h1 className="text-lg md:text-xl font-bold tracking-tight leading-tight truncate">
+                  {selectedAccount.name}
+                </h1>
+                <div className="text-[11px] font-medium text-slate-400">
+                  {ACCOUNT_TYPE_LABELS[selectedAccount.type]} ·{' '}
+                  {selectedAccount.on_budget ? 'On-Budget' : 'Tracking'}
                 </div>
               </div>
             </div>
 
             <div className="flex items-center gap-2">
-              <button
-                onClick={() => setImportOpen(true)}
-                className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5 text-[#3B5EDA]" />
-                Import
-              </button>
-              <button
-                onClick={() => onEditAccount(selectedAccount)}
-                className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-                Edit
-              </button>
               <button
                 onClick={() => onReconcileAccount(selectedAccount)}
                 className="px-3 py-1.5 rounded-lg bg-[#D7F5E3] dark:bg-emerald-500/20 text-[#116A36] dark:text-emerald-300 border border-[#9DE2B8] dark:border-emerald-500/35 hover:brightness-95 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
@@ -202,29 +201,93 @@ export function AccountsPage({
                 <Scale className="w-3.5 h-3.5" />
                 Reconcile
               </button>
+
+              <div className="relative" onClick={(e) => e.stopPropagation()}>
+                <button
+                  onClick={() => setAccountMenuOpen((v) => !v)}
+                  aria-label="Account options"
+                  className="h-8 w-8 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition cursor-pointer"
+                >
+                  <MoreHorizontal className="w-4 h-4" />
+                </button>
+
+                {accountMenuOpen && (
+                  <div className="absolute right-0 mt-1.5 w-48 rounded-xl bg-white dark:bg-[#181D2B] border border-slate-200 dark:border-slate-700 shadow-xl py-1 z-30 text-xs">
+                    <button
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        setImportOpen(true);
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-[#3B5EDA]" />
+                      Import CSV / OFX
+                    </button>
+                    <button
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        onEditAccount(selectedAccount);
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5 text-slate-500" />
+                      Edit Account
+                    </button>
+                    <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                    <button
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        setSelectionMode((v) => !v);
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800 font-medium cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <CheckSquare className="w-3.5 h-3.5 text-slate-500" />
+                        Select Mode
+                      </span>
+                      {selectionMode && <span className="text-[10px] font-bold text-[#3B5EDA]">ON</span>}
+                    </button>
+                    <button
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        toggleRunningBalance();
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800 font-medium cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Columns3 className="w-3.5 h-3.5 text-slate-500" />
+                        Running Balance
+                      </span>
+                      {showRunningBalance && <span className="text-[10px] font-bold text-[#3B5EDA]">ON</span>}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* YNAB Balance Equation Strip */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-sm">
+          {/* Clean Mathematical Balance Strip (no "+ -") */}
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-2 mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 text-sm">
             <div>
-              <div className="text-[11px] font-semibold text-slate-400">Cleared Balance</div>
-              <div className="font-bold tabular-nums text-slate-800 dark:text-slate-100">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Cleared</div>
+              <div className="font-bold tabular-nums text-slate-800 dark:text-slate-100 leading-tight mt-0.5">
                 {formatCurrency(selectedAccount.cleared_balance)}
               </div>
             </div>
-            <span className="text-slate-400 font-bold text-base">+</span>
+            <span className="text-slate-300 dark:text-slate-600 font-bold text-base pb-0.5">
+              {unclearedNeg ? '−' : '+'}
+            </span>
             <div>
-              <div className="text-[11px] font-semibold text-slate-400">Uncleared Balance</div>
-              <div className="font-bold tabular-nums text-slate-500 dark:text-slate-400">
-                {formatCurrency(selectedAccount.uncleared_balance)}
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Uncleared</div>
+              <div className="font-bold tabular-nums text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+                {formatCurrency(Math.abs(selectedAccount.uncleared_balance))}
               </div>
             </div>
-            <span className="text-slate-400 font-bold text-base">=</span>
+            <span className="text-slate-300 dark:text-slate-600 font-bold text-base pb-0.5">=</span>
             <div>
-              <div className="text-[11px] font-semibold text-slate-400">Working Balance</div>
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Working</div>
               <div
-                className={`font-extrabold tabular-nums text-base ${
+                className={`font-extrabold tabular-nums text-base leading-tight mt-0.5 ${
                   selectedAccount.balance < 0
                     ? 'text-[#B91C1C] dark:text-red-400'
                     : 'text-[#116A36] dark:text-emerald-400'
@@ -236,127 +299,25 @@ export function AccountsPage({
           </div>
         </header>
 
-        {/* Register Toolbar */}
-        <div className="shrink-0 bg-[#F7F8FA] dark:bg-[#131722] px-4 md:px-6 py-2 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setInlineAddOpen((v) => !v)}
-                className="hidden sm:inline-flex px-3 py-1.5 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-bold items-center gap-1.5 shadow-2xs transition cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add Transaction
-              </button>
-              <button
-                onClick={() => onAddTransaction(selectedAccount.id)}
-                className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5 sm:hidden" />
-                <span className="sm:hidden">Add Transaction</span>
-                <span className="hidden sm:inline">Split / Transfer</span>
-              </button>
-            </div>
+        {/* Streamlined Single Toolbar: Add + Quick Chips + Search + Filters */}
+        <div className="shrink-0 bg-[#F7F8FA] dark:bg-[#111520] px-4 md:px-6 pt-3 pb-1 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 overflow-x-auto">
+            <button
+              onClick={() => setInlineAddOpen((v) => !v)}
+              className="hidden sm:inline-flex px-3 py-1.5 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-bold items-center gap-1.5 shadow-2xs transition shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add
+            </button>
+            <button
+              onClick={() => onAddTransaction(selectedAccount.id)}
+              className="sm:hidden px-3 py-1.5 rounded-lg bg-[#3B5EDA] text-white text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add
+            </button>
 
-            <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
-              <div className="relative flex-1 sm:w-56">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder={`Search ${selectedAccount.name}...`}
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-[#3B5EDA]"
-                />
-                {search && (
-                  <button
-                    onClick={() => setSearch('')}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-
-              <div className="relative">
-                <button
-                  onClick={() => setFiltersOpen((v) => !v)}
-                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
-                    filtersOpen || statusFilter || flagFilter
-                      ? 'bg-[#EEF2FF] border-[#3B5EDA]/40 text-[#3B5EDA] dark:bg-indigo-500/20 dark:text-[#8CA4FF]'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>Filters</span>
-                  {(statusFilter || flagFilter) && (
-                    <span className="px-1.5 py-0.2 rounded-full bg-[#3B5EDA] text-white text-[10px] font-bold">
-                      {[statusFilter, flagFilter].filter(Boolean).length}
-                    </span>
-                  )}
-                </button>
-
-                {filtersOpen && (
-                  <div className="absolute right-0 mt-1.5 w-60 rounded-xl bg-white dark:bg-[#181D2B] border border-slate-200 dark:border-slate-700 shadow-xl p-3 space-y-3 z-30 text-xs">
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                        Flag Color
-                      </label>
-                      <select
-                        value={flagFilter}
-                        onChange={(e) => setFlagFilter(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs outline-none"
-                      >
-                        <option value="">All Flags</option>
-                        <option value="any">Any Flag</option>
-                        {FLAG_COLORS.map((f) => (
-                          <option key={f.id} value={f.id}>
-                            {f.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                        Cleared Status
-                      </label>
-                      <select
-                        value={statusFilter}
-                        onChange={(e) => setStatusFilter(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs outline-none"
-                      >
-                        <option value="">All Status</option>
-                        <option value="uncleared">Uncleared</option>
-                        <option value="cleared">Cleared</option>
-                        <option value="reconciled">Reconciled</option>
-                      </select>
-                    </div>
-                    <div className="flex items-center justify-between pt-1 border-t border-slate-100 dark:border-slate-800">
-                      <button
-                        onClick={() => {
-                          setFlagFilter('');
-                          setStatusFilter('');
-                          setQuickFilter('all');
-                        }}
-                        className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
-                      >
-                        Reset
-                      </button>
-                      <button
-                        onClick={() => setFiltersOpen(false)}
-                        className="px-2.5 py-1 rounded-md bg-[#3B5EDA] text-white text-[11px] font-bold cursor-pointer"
-                      >
-                        Done
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Quick Filter Chips & View Toggles */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-1.5 overflow-x-auto">
+            <div className="flex items-center gap-1">
               {(
                 [
                   { id: 'all', label: 'All' },
@@ -373,45 +334,142 @@ export function AccountsPage({
                       ? chip.id === 'uncategorized'
                         ? 'bg-amber-500 text-white'
                         : 'bg-[#1E2952] text-white dark:bg-[#4E60FF]'
-                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-300'
+                      : 'bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-300'
                   }`}
                 >
                   {chip.label}
                 </button>
               ))}
             </div>
+          </div>
 
-            <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+            <div className="relative flex-1 sm:w-48 md:w-56">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Search..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-[#3B5EDA]"
+              />
+              {search && (
+                <button
+                  onClick={() => setSearch('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            <div className="relative" onClick={(e) => e.stopPropagation()}>
               <button
-                onClick={toggleHideReconciled}
-                title="Hide locked reconciled transactions"
-                className={`px-2.5 py-1 rounded-full border text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
-                  hideReconciled
+                onClick={() => setFiltersOpen((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                  filtersOpen || activeFilterCount > 0
                     ? 'bg-[#EEF2FF] border-[#3B5EDA]/40 text-[#3B5EDA] dark:bg-indigo-500/20 dark:text-[#8CA4FF]'
-                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                    : 'bg-white dark:bg-[#161B26] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                 }`}
               >
-                <EyeOff className="w-3 h-3" />
-                <span>Hide Reconciled</span>
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Filters</span>
+                {activeFilterCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-[#3B5EDA] text-white text-[10px] font-bold">
+                    {activeFilterCount}
+                  </span>
+                )}
               </button>
 
-              <button
-                onClick={toggleRunningBalance}
-                title="Toggle Running Balance column"
-                className={`px-2.5 py-1 rounded-full border text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
-                  showRunningBalance
-                    ? 'bg-[#EEF2FF] border-[#3B5EDA]/40 text-[#3B5EDA] dark:bg-indigo-500/20 dark:text-[#8CA4FF]'
-                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                <Columns3 className="w-3 h-3" />
-                <span className="hidden sm:inline">Balance</span>
-              </button>
+              {filtersOpen && (
+                <div className="absolute right-0 mt-1.5 w-64 rounded-xl bg-white dark:bg-[#181D2B] border border-slate-200 dark:border-slate-700 shadow-xl p-3.5 space-y-3 z-30 text-xs">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Flag Color
+                    </label>
+                    <select
+                      value={flagFilter}
+                      onChange={(e) => setFlagFilter(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs outline-none"
+                    >
+                      <option value="">All Flags</option>
+                      <option value="any">Any Flag</option>
+                      {FLAG_COLORS.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Cleared Status
+                    </label>
+                    <select
+                      value={statusFilter}
+                      onChange={(e) => setStatusFilter(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs outline-none"
+                    >
+                      <option value="">All Status</option>
+                      <option value="uncleared">Uncleared</option>
+                      <option value="cleared">Cleared</option>
+                      <option value="reconciled">Reconciled</option>
+                    </select>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                    <label className="flex items-center justify-between cursor-pointer">
+                      <span className="flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-300">
+                        <EyeOff className="w-3.5 h-3.5 text-slate-400" />
+                        Hide Reconciled
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={hideReconciled}
+                        onChange={toggleHideReconciled}
+                        className="h-3.5 w-3.5 accent-[#3B5EDA] cursor-pointer"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between cursor-pointer">
+                      <span className="flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-300">
+                        <Columns3 className="w-3.5 h-3.5 text-slate-400" />
+                        Running Balance
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={showRunningBalance}
+                        onChange={toggleRunningBalance}
+                        className="h-3.5 w-3.5 accent-[#3B5EDA] cursor-pointer"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <button
+                      onClick={() => {
+                        setFlagFilter('');
+                        setStatusFilter('');
+                        setQuickFilter('all');
+                        if (hideReconciled) toggleHideReconciled();
+                      }}
+                      className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                    <button
+                      onClick={() => setFiltersOpen(false)}
+                      className="px-2.5 py-1 rounded-md bg-[#3B5EDA] text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Spreadsheet Register */}
+        {/* Spreadsheet Register on Soft Framed Canvas */}
         <div className="flex-1 overflow-y-auto">
           <TransactionTable
             transactions={transactions}
@@ -419,6 +477,9 @@ export function AccountsPage({
             emptyMessage={`No transactions match your filters in ${selectedAccount.name}.`}
             showRunningBalance={showRunningBalance}
             showSummaryBar={Boolean(search.trim() || quickFilter !== 'all' || statusFilter || flagFilter)}
+            selectionMode={selectionMode}
+            onExitSelectionMode={() => setSelectionMode(false)}
+            onOpenFullAdd={() => onAddTransaction(selectedAccount.id)}
             defaultAccountId={selectedAccount.id}
             accounts={accounts}
             categoryGroups={categoryGroups}
