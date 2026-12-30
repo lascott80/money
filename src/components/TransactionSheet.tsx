@@ -1,18 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, Flag, Check, Lock, Split } from 'lucide-react';
+import { Plus, Trash2, Flag, Check, Lock, Split, CalendarClock } from 'lucide-react';
 import { api } from '../lib/api';
 import {
   centsToInputString,
   evaluateCurrencyExpression,
   formatCurrency,
+  formatDateShort,
   getTodayISO,
 } from '../lib/format';
+import { advanceDateClient, FREQUENCY_OPTIONS, formatFrequency } from '../lib/schedule';
 import {
   FLAG_COLORS,
   type Account,
   type CategoryGroup,
   type FlagColor,
   type PayeeInfo,
+  type ScheduledFrequency,
   type Transaction,
 } from '../lib/types';
 import { ResponsiveModal } from './ResponsiveModal';
@@ -85,6 +88,8 @@ export function TransactionSheet({
   const [splits, setSplits] = useState<SplitDraft[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [repeatFreq, setRepeatFreq] = useState<'none' | ScheduledFrequency>('none');
+  const [autoPost, setAutoPost] = useState(false);
   const [keypadOpen, setKeypadOpen] = useState(false);
   const [keypadFresh, setKeypadFresh] = useState(true);
 
@@ -98,6 +103,8 @@ export function TransactionSheet({
       return;
     }
     setError('');
+    setRepeatFreq('none');
+    setAutoPost(false);
     setKeypadOpen(false);
     setKeypadFresh(true);
     if (transaction) {
@@ -261,7 +268,52 @@ export function TransactionSheet({
       if (transaction) {
         await api.patch(`/api/transactions/${transaction.id}`, payload);
       } else {
-        await api.post('/api/transactions', payload);
+        const today = getTodayISO();
+        const isFuture = date > today;
+        const wantsRepeat = repeatFreq !== 'none' && !isSplit;
+
+        if (isFuture && !isSplit) {
+          // Future-dated transaction saves cleanly as a Scheduled item (one-time or recurring)
+          await api.post('/api/scheduled', {
+            account_id: accountId,
+            next_date: date,
+            frequency: wantsRepeat ? repeatFreq : 'once',
+            payee: mode === 'transfer' ? 'Transfer' : payee,
+            category_id: payload.category_id,
+            is_income: mode === 'income',
+            transfer_account_id: payload.transfer_account_id,
+            amount: signedAmount,
+            memo,
+            auto_post: autoPost,
+          });
+          showToast(
+            wantsRepeat
+              ? `Scheduled ${formatFrequency(repeatFreq, true).toLowerCase()} "${payee || mode}" starting ${formatDateShort(date)}`
+              : `Scheduled "${payee || mode}" for ${formatDateShort(date)}`
+          );
+        } else {
+          await api.post('/api/transactions', payload);
+          if (wantsRepeat) {
+            const nextOccurrence = advanceDateClient(date, repeatFreq);
+            if (nextOccurrence) {
+              await api.post('/api/scheduled', {
+                account_id: accountId,
+                next_date: nextOccurrence,
+                frequency: repeatFreq,
+                payee: mode === 'transfer' ? 'Transfer' : payee,
+                category_id: payload.category_id,
+                is_income: mode === 'income',
+                transfer_account_id: payload.transfer_account_id,
+                amount: signedAmount,
+                memo,
+                auto_post: autoPost,
+              });
+              showToast(
+                `Entered now & scheduled next ${formatFrequency(repeatFreq, true).toLowerCase()} on ${formatDateShort(nextOccurrence)}`
+              );
+            }
+          }
+        }
       }
       onSaved();
       onClose();
@@ -728,6 +780,63 @@ export function TransactionSheet({
             >
               <Plus className="w-3.5 h-3.5" /> Add Split Line
             </button>
+          </div>
+        )}
+
+        {/* Schedule / Repeat Controls (New Transaction only, non-split) */}
+        {!transaction && !isSplit && (
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 shrink-0">
+                <CalendarClock className="w-3.5 h-3.5 text-[#3B5EDA]" />
+                Repeat
+              </label>
+              <select
+                value={repeatFreq}
+                onFocus={() => setKeypadOpen(false)}
+                onChange={(e) => setRepeatFreq(e.target.value as 'none' | ScheduledFrequency)}
+                className="flex-1 max-w-[230px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none focus:border-[#3B5EDA]"
+              >
+                <option value="none">Never (One-time)</option>
+                {FREQUENCY_OPTIONS.filter((f) => f.value !== 'once').map((f) => (
+                  <option key={f.value} value={f.value}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {(date > todayISO || repeatFreq !== 'none') && (
+              <>
+                <div className="text-[11px] text-[#3B5EDA] dark:text-[#8CA4FF] font-medium">
+                  {date > todayISO && repeatFreq === 'none'
+                    ? `Future date — will save as a scheduled transaction for ${formatDateShort(date)}.`
+                    : date > todayISO && repeatFreq !== 'none'
+                      ? `Will save as a ${formatFrequency(repeatFreq, true).toLowerCase()} scheduled transaction starting ${formatDateShort(date)}.`
+                      : `Enters now and schedules the next ${formatFrequency(repeatFreq as ScheduledFrequency, true).toLowerCase()} occurrence automatically.`}
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                  <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                    Auto-enter on due date
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoPost}
+                    onClick={() => setAutoPost((v) => !v)}
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                      autoPost ? 'bg-[#3B5EDA]' : 'bg-slate-200 dark:bg-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                        autoPost ? 'translate-x-[18px]' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         )}
 

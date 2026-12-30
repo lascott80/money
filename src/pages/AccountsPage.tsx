@@ -24,17 +24,27 @@ import {
   ArrowUp,
   ArrowDown,
   Check,
+  CalendarClock,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { ACCOUNT_TYPE_GROUPS, ACCOUNT_TYPE_LABELS, formatCurrency } from '../lib/format';
-import { FLAG_COLORS, type Account, type CategoryGroup, type PayeeInfo, type Transaction } from '../lib/types';
+import {
+  FLAG_COLORS,
+  type Account,
+  type CategoryGroup,
+  type PayeeInfo,
+  type ScheduledTransaction,
+  type Transaction,
+} from '../lib/types';
 import { TransactionTable } from '../components/TransactionTable';
 import { ImportModal } from '../components/ImportModal';
+import { ScheduledCard } from '../components/ScheduledCard';
 
 interface AccountsPageProps {
   accounts: Account[];
   categoryGroups: CategoryGroup[];
   payees: PayeeInfo[];
+  scheduled: ScheduledTransaction[];
   selectedAccountId: number | null;
   onSelectAccount: (accountId: number | null) => void;
   refreshKey: number;
@@ -43,6 +53,8 @@ interface AccountsPageProps {
   onReconcileAccount: (account: Account) => void;
   onAddTransaction: (accountId: number) => void;
   onEditTransaction: (tx: Transaction) => void;
+  onAddScheduled: (accountId: number) => void;
+  onEditScheduled: (item: ScheduledTransaction) => void;
   onDataChanged: () => void;
 }
 
@@ -50,6 +62,7 @@ export function AccountsPage({
   accounts,
   categoryGroups,
   payees,
+  scheduled,
   selectedAccountId,
   onSelectAccount,
   refreshKey,
@@ -58,6 +71,8 @@ export function AccountsPage({
   onReconcileAccount,
   onAddTransaction,
   onEditTransaction,
+  onAddScheduled,
+  onEditScheduled,
   onDataChanged,
 }: AccountsPageProps) {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -282,6 +297,16 @@ export function AccountsPage({
                         Select Mode
                       </span>
                       {selectionMode && <span className="text-[10px] font-bold text-[#3B5EDA]">ON</span>}
+                    </button>
+                    <button
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        onAddScheduled(selectedAccount.id);
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium cursor-pointer"
+                    >
+                      <CalendarClock className="w-3.5 h-3.5 text-[#3B5EDA]" />
+                      Schedule Bill / Paycheck
                     </button>
                     <button
                       onClick={() => {
@@ -551,8 +576,24 @@ export function AccountsPage({
           </div>
         </div>
 
-        {/* Spreadsheet Register on Soft Framed Canvas */}
+        {/* Scheduled Bills & Paychecks + Spreadsheet Register on Soft Framed Canvas */}
         <div className="flex-1 overflow-y-auto">
+          <ScheduledCard
+            items={scheduled.filter(
+              (s) =>
+                s.account_id === selectedAccount.id ||
+                s.transfer_account_id === selectedAccount.id
+            )}
+            accountId={selectedAccount.id}
+            currentAccountBalance={selectedAccount.balance}
+            onAddScheduled={() => onAddScheduled(selectedAccount.id)}
+            onEditScheduled={onEditScheduled}
+            onMutated={async () => {
+              await loadAccountTx();
+              onDataChanged();
+            }}
+          />
+
           <TransactionTable
             transactions={transactions}
             loading={loadingTx}

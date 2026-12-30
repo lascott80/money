@@ -1,16 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Trash2 } from 'lucide-react';
+import { Check, Trash2, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
 import { centsToInputString, evaluateCurrencyExpression, formatCurrency, getTodayISO } from '../lib/format';
-import type { Account, CategoryGroup, PayeeInfo, ScheduledTransaction } from '../lib/types';
+import { FREQUENCY_OPTIONS } from '../lib/schedule';
+import type { Account, CategoryGroup, PayeeInfo, ScheduledFrequency, ScheduledTransaction } from '../lib/types';
 import { ResponsiveModal } from './ResponsiveModal';
 import { BudgetKeypad } from './BudgetKeypad';
 import { CategoryCombobox } from './CategoryCombobox';
 import { PayeeCombobox } from './PayeeCombobox';
+import { useUndo } from '../context/UndoContext';
 
 interface ScheduledSheetProps {
   opened: boolean;
   item: ScheduledTransaction | null;
+  defaultAccountId?: number | null;
   accounts: Account[];
   categoryGroups: CategoryGroup[];
   payees: PayeeInfo[];
@@ -21,21 +24,25 @@ interface ScheduledSheetProps {
 export function ScheduledSheet({
   opened,
   item,
+  defaultAccountId,
   accounts,
   categoryGroups,
   payees,
   onClose,
   onSaved,
 }: ScheduledSheetProps) {
+  const { showToast } = useUndo();
   const [mode, setMode] = useState<'expense' | 'income' | 'transfer'>('expense');
   const [accountId, setAccountId] = useState(0);
   const [transferAccountId, setTransferAccountId] = useState(0);
   const [nextDate, setNextDate] = useState(getTodayISO());
-  const [frequency, setFrequency] = useState<'once' | 'weekly' | 'biweekly' | 'monthly' | 'yearly'>('monthly');
+  const [endDate, setEndDate] = useState('');
+  const [frequency, setFrequency] = useState<ScheduledFrequency>('monthly');
   const [amountStr, setAmountStr] = useState('');
   const [payee, setPayee] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [memo, setMemo] = useState('');
+  const [autoPost, setAutoPost] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [keypadOpen, setKeypadOpen] = useState(false);
@@ -58,24 +65,28 @@ export function ScheduledSheet({
       setAccountId(item.account_id);
       setTransferAccountId(item.transfer_account_id || 0);
       setNextDate(item.next_date);
+      setEndDate(item.end_date || '');
       setFrequency(item.frequency);
       setAmountStr(centsToInputString(Math.abs(item.amount)));
       setPayee(item.payee);
       setCategoryId(item.category_id ? String(item.category_id) : '');
       setMemo(item.memo || '');
+      setAutoPost(item.auto_post === 1);
     } else {
-      const firstAcc = accounts.find((a) => a.closed === 0)?.id || accounts[0]?.id || 0;
+      const firstAcc = defaultAccountId || accounts.find((a) => a.closed === 0)?.id || accounts[0]?.id || 0;
       setMode('expense');
       setAccountId(firstAcc);
       setTransferAccountId(accounts.find((a) => a.id !== firstAcc)?.id || 0);
       setNextDate(getTodayISO());
+      setEndDate('');
       setFrequency('monthly');
       setAmountStr('');
       setPayee('');
       setCategoryId('');
       setMemo('');
+      setAutoPost(false);
     }
-  }, [opened, item, accounts]);
+  }, [opened, item, defaultAccountId, accounts]);
 
   const absAmountCents = Math.abs(evaluateCurrencyExpression(amountStr));
 
@@ -121,10 +132,32 @@ export function ScheduledSheet({
     setKeypadFresh(false);
   };
 
+  const applyPreset = (preset: 'paycheck_biweekly' | 'paycheck_semimonthly' | 'monthly_bill') => {
+    if (preset === 'paycheck_biweekly') {
+      setMode('income');
+      setFrequency('biweekly');
+      if (!payee) setPayee('Paycheck');
+      setCategoryId('');
+    } else if (preset === 'paycheck_semimonthly') {
+      setMode('income');
+      setFrequency('semimonthly');
+      if (!payee) setPayee('Paycheck');
+      setCategoryId('');
+    } else {
+      setMode('expense');
+      setFrequency('monthly');
+      if (payee === 'Paycheck') setPayee('');
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!accountId || absAmountCents <= 0) {
       setError('Account and non-zero amount are required');
+      return;
+    }
+    if (mode === 'transfer' && (!transferAccountId || transferAccountId === accountId)) {
+      setError('Choose a different destination account');
       return;
     }
     setSaving(true);
@@ -133,6 +166,7 @@ export function ScheduledSheet({
       const payload = {
         account_id: accountId,
         next_date: nextDate,
+        end_date: frequency === 'once' ? null : endDate || null,
         frequency,
         payee: mode === 'transfer' ? 'Transfer' : payee,
         category_id: mode === 'expense' && categoryId ? Number(categoryId) : null,
@@ -140,11 +174,14 @@ export function ScheduledSheet({
         transfer_account_id: mode === 'transfer' ? transferAccountId : null,
         amount: mode === 'income' ? absAmountCents : -absAmountCents,
         memo,
+        auto_post: autoPost,
       };
       if (item) {
         await api.patch(`/api/scheduled/${item.id}`, payload);
+        showToast(`Updated scheduled "${payload.payee || 'item'}"`);
       } else {
         await api.post('/api/scheduled', payload);
+        showToast(`Scheduled "${payload.payee || 'item'}"`);
       }
       onSaved();
       onClose();
@@ -157,10 +194,11 @@ export function ScheduledSheet({
 
   const handleDelete = async () => {
     if (!item) return;
-    if (!window.confirm('Delete this recurring transaction?')) return;
+    if (!window.confirm('Delete this scheduled transaction?')) return;
     setSaving(true);
     try {
       await api.del(`/api/scheduled/${item.id}`);
+      showToast(`Deleted scheduled "${item.payee || 'item'}"`);
       onSaved();
       onClose();
     } finally {
@@ -172,7 +210,7 @@ export function ScheduledSheet({
     <>
       <ResponsiveModal
         opened={opened}
-        title={item ? 'Edit Recurring' : 'New Recurring Transaction'}
+        title={item ? 'Edit Scheduled' : 'Schedule Bill or Paycheck'}
         maxWidthClass="sm:max-w-lg"
         alignTop
         onClose={() => {
@@ -196,23 +234,60 @@ export function ScheduledSheet({
           onSubmit={handleSave}
           className={`p-4 sm:p-5 space-y-3.5 ${keypadOpen ? 'pb-60' : ''}`}
         >
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900">
-            {(['expense', 'income', 'transfer'] as const).map((m) => (
+          {/* Quick Presets when creating a new scheduled item */}
+          {!item && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1 shrink-0 mr-0.5">
+                <Sparkles className="w-3 h-3 text-[#3B5EDA]" /> Quick:
+              </span>
               <button
-                key={m}
                 type="button"
-                onClick={() => setMode(m)}
-                className={`py-1.5 rounded-lg text-xs font-bold capitalize transition cursor-pointer ${
-                  mode === m
-                    ? m === 'income'
+                onClick={() => applyPreset('paycheck_biweekly')}
+                className="px-2.5 py-1 rounded-full bg-[#D7F5E3]/80 dark:bg-emerald-500/20 text-[#116A36] dark:text-emerald-300 text-[11px] font-bold whitespace-nowrap hover:brightness-95 transition cursor-pointer"
+              >
+                + Biweekly Paycheck
+              </button>
+              <button
+                type="button"
+                onClick={() => applyPreset('paycheck_semimonthly')}
+                className="px-2.5 py-1 rounded-full bg-[#D7F5E3]/80 dark:bg-emerald-500/20 text-[#116A36] dark:text-emerald-300 text-[11px] font-bold whitespace-nowrap hover:brightness-95 transition cursor-pointer"
+              >
+                + 1st & 15th Paycheck
+              </button>
+              <button
+                type="button"
+                onClick={() => applyPreset('monthly_bill')}
+                className="px-2.5 py-1 rounded-full bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF] text-[11px] font-bold whitespace-nowrap hover:brightness-95 transition cursor-pointer"
+              >
+                + Monthly Bill
+              </button>
+            </div>
+          )}
+
+          {/* Mode Toggle */}
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900">
+            {(
+              [
+                { id: 'expense', label: 'Bill / Expense' },
+                { id: 'income', label: 'Paycheck / Income' },
+                { id: 'transfer', label: 'Transfer' },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setMode(m.id)}
+                className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  mode === m.id
+                    ? m.id === 'income'
                       ? 'bg-[#1EA85C] text-white shadow-2xs'
-                      : m === 'expense'
+                      : m.id === 'expense'
                         ? 'bg-[#1E2952] dark:bg-[#4E60FF] text-white shadow-2xs'
                         : 'bg-[#3B5EDA] text-white shadow-2xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                {m}
+                {m.label}
               </button>
             ))}
           </div>
@@ -235,10 +310,10 @@ export function ScheduledSheet({
           >
             <div className="shrink-0">
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none">
-                {mode === 'income' ? 'Recurring Inflow' : mode === 'transfer' ? 'Transfer Amount' : 'Recurring Amount'}
+                {mode === 'income' ? 'Paycheck / Inflow' : mode === 'transfer' ? 'Transfer Amount' : 'Bill Amount'}
               </div>
               <div className="text-[11px] text-slate-400 mt-0.5 hidden sm:block">
-                {shouldUseTouchKeypad() ? 'Tap to enter with keypad' : 'Supports math like 40+4.50'}
+                {shouldUseTouchKeypad() ? 'Tap to enter with keypad' : 'Supports math like 2400-150'}
               </div>
             </div>
 
@@ -294,19 +369,19 @@ export function ScheduledSheet({
               <select
                 value={frequency}
                 onFocus={() => setKeypadOpen(false)}
-                onChange={(e) => setFrequency(e.target.value as ScheduledTransaction['frequency'])}
+                onChange={(e) => setFrequency(e.target.value as ScheduledFrequency)}
                 className="w-full min-w-0 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
               >
-                <option value="monthly">Monthly</option>
-                <option value="biweekly">Every 2 Weeks</option>
-                <option value="weekly">Weekly</option>
-                <option value="yearly">Yearly</option>
-                <option value="once">One-Time</option>
+                {FREQUENCY_OPTIONS.map((f) => (
+                  <option key={f.value} value={f.value}>
+                    {f.label}
+                  </option>
+                ))}
               </select>
             </div>
             <div className="min-w-0">
               <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                Next Due Date
+                Next Date
               </label>
               <input
                 type="date"
@@ -321,7 +396,7 @@ export function ScheduledSheet({
           <div className={mode === 'transfer' ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : ''}>
             <div className="min-w-0">
               <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                {mode === 'transfer' ? 'From Account' : 'Account'}
+                {mode === 'transfer' ? 'From Account' : mode === 'income' ? 'Deposit To Account' : 'Account'}
               </label>
               <select
                 value={accountId}
@@ -363,7 +438,7 @@ export function ScheduledSheet({
           {mode !== 'transfer' && (
             <div onFocus={() => setKeypadOpen(false)}>
               <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                Payee
+                {mode === 'income' ? 'Employer / Source' : 'Payee'}
               </label>
               <PayeeCombobox
                 value={payee}
@@ -379,7 +454,7 @@ export function ScheduledSheet({
                   }
                 }}
                 payees={payees}
-                placeholder="Type to search or create payee..."
+                placeholder={mode === 'income' ? 'e.g. Acme Corp Paycheck' : 'e.g. Electric Co, Mortgage...'}
               />
             </div>
           )}
@@ -400,21 +475,84 @@ export function ScheduledSheet({
             </div>
           )}
 
-          <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-              Memo
-            </label>
-            <input
-              type="text"
-              placeholder="Optional note"
-              value={memo}
-              onFocus={() => setKeypadOpen(false)}
-              onChange={(e) => setMemo(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
-            />
+          {/* Auto-post toggle + Optional End Date */}
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  Auto-enter on due date
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  {autoPost
+                    ? 'Posts automatically into the register when due'
+                    : 'Waits for your 1-tap approval when due'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoPost}
+                onClick={() => setAutoPost((v) => !v)}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                  autoPost ? 'bg-[#3B5EDA]' : 'bg-slate-200 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                    autoPost ? 'translate-x-[22px]' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {frequency !== 'once' && (
+              <div className="pt-2.5 border-t border-slate-200/70 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="min-w-0">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    End Date (Optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={endDate}
+                    onFocus={() => setKeypadOpen(false)}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    className="w-full min-w-0 max-w-full appearance-none px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-[#3B5EDA]"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Memo
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Optional note"
+                    value={memo}
+                    onFocus={() => setKeypadOpen(false)}
+                    onChange={(e) => setMemo(e.target.value)}
+                    className="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-[#3B5EDA]"
+                  />
+                </div>
+              </div>
+            )}
+
+            {frequency === 'once' && (
+              <div className="pt-2.5 border-t border-slate-200/70 dark:border-slate-800">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                  Memo
+                </label>
+                <input
+                  type="text"
+                  placeholder="Optional note"
+                  value={memo}
+                  onFocus={() => setKeypadOpen(false)}
+                  onChange={(e) => setMemo(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-[#3B5EDA]"
+                />
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center justify-between pt-2.5 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
             {item ? (
               <button
                 type="button"
@@ -443,7 +581,7 @@ export function ScheduledSheet({
                 disabled={saving}
                 className="px-4 py-2 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-60"
               >
-                {saving ? 'Saving...' : item ? 'Save Changes' : 'Create Recurring'}
+                {saving ? 'Saving...' : item ? 'Save Changes' : 'Save Schedule'}
               </button>
             </div>
           </div>
@@ -452,7 +590,7 @@ export function ScheduledSheet({
 
       <BudgetKeypad
         open={opened && keypadOpen}
-        title={mode === 'income' ? 'Recurring Inflow' : mode === 'transfer' ? 'Transfer Amount' : 'Recurring Amount'}
+        title={mode === 'income' ? 'Paycheck / Inflow' : mode === 'transfer' ? 'Transfer Amount' : 'Bill Amount'}
         subtitle={payee || undefined}
         expression={amountStr}
         previewCents={absAmountCents}

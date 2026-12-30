@@ -2,12 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Search,
   CalendarClock,
-  Check,
-  SkipForward,
   Plus,
   X,
-  ChevronDown,
-  ChevronRight,
   Upload,
   SlidersHorizontal,
   EyeOff,
@@ -15,7 +11,7 @@ import {
   CheckSquare,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { formatCurrency, formatDateShort } from '../lib/format';
+import { formatCurrency } from '../lib/format';
 import {
   FLAG_COLORS,
   type Account,
@@ -26,6 +22,7 @@ import {
 } from '../lib/types';
 import { TransactionTable } from '../components/TransactionTable';
 import { ImportModal } from '../components/ImportModal';
+import { ScheduledCard } from '../components/ScheduledCard';
 
 interface TransactionsPageProps {
   accounts: Account[];
@@ -73,10 +70,8 @@ export function TransactionsPage({
   const [menuOpen, setMenuOpen] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
   const [hideReconciled, setHideReconciled] = useState(() => localStorage.getItem('money_hide_reconciled') === '1');
-  const [busyId, setBusyId] = useState<number | null>(null);
   const [inlineAddOpen, setInlineAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [scheduledOpen, setScheduledOpen] = useState(true);
 
   const toggleHideReconciled = () => {
     setHideReconciled((prev) => {
@@ -158,29 +153,7 @@ export function TransactionsPage({
     onDataChanged();
   };
 
-  const handleApproveScheduled = async (item: ScheduledTransaction) => {
-    setBusyId(item.id);
-    try {
-      await api.post(`/api/scheduled/${item.id}/approve`);
-      await loadTransactions();
-      onDataChanged();
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleSkipScheduled = async (item: ScheduledTransaction) => {
-    setBusyId(item.id);
-    try {
-      await api.post(`/api/scheduled/${item.id}/skip`);
-      onDataChanged();
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   const dueScheduled = scheduled.filter((s) => s.is_due);
-  const upcomingScheduled = scheduled.filter((s) => !s.is_due);
 
   const clearedSum = accounts.reduce((s, a) => s + a.cleared_balance, 0);
   const unclearedSum = accounts.reduce((s, a) => s + a.uncleared_balance, 0);
@@ -218,10 +191,10 @@ export function TransactionsPage({
           <div className="flex items-center gap-2">
             <button
               onClick={onAddScheduled}
-              className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-[#3B5EDA] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <CalendarClock className="w-3.5 h-3.5 text-[#3B5EDA]" />
-              Recurring
+              Schedule
             </button>
 
             <div className="relative" onClick={(e) => e.stopPropagation()}>
@@ -532,99 +505,15 @@ export function TransactionsPage({
 
       {/* Scrollable Body: Scheduled + Register */}
       <div className="flex-1 overflow-y-auto">
-        {scheduled.length > 0 && (
-          <div className="sm:mx-4 md:mx-6 sm:mt-4 sm:rounded-xl border-y sm:border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#0F1219] overflow-hidden sm:shadow-2xs">
-            <div className="px-4 md:px-6 py-2 bg-[#F4F6FA] dark:bg-[#161B26] flex items-center justify-between">
-              <button
-                onClick={() => setScheduledOpen((v) => !v)}
-                className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 cursor-pointer"
-              >
-                {scheduledOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                <CalendarClock className="w-3.5 h-3.5 text-[#3B5EDA]" />
-                Scheduled ({scheduled.length})
-              </button>
-              <button
-                onClick={onAddScheduled}
-                className="text-xs font-semibold text-[#3B5EDA] dark:text-[#7A94FF] flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" /> Add
-              </button>
-            </div>
-
-            {scheduledOpen && (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {[...dueScheduled, ...upcomingScheduled].map((item) => (
-                  <div
-                    key={item.id}
-                    onClick={() => onEditScheduled(item)}
-                    className={`px-4 md:px-6 py-2.5 flex items-center justify-between gap-3 transition cursor-pointer text-[13px] ${
-                      item.is_due
-                        ? 'bg-[#FEF3C7]/45 dark:bg-amber-500/10 hover:bg-[#FEF3C7]/75'
-                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold truncate">
-                          {item.payee ||
-                            (item.transfer_account_name
-                              ? `Transfer: ${item.transfer_account_name}`
-                              : 'Scheduled')}
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 text-[10px] font-bold uppercase rounded ${
-                            item.is_due
-                              ? 'bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/25 dark:text-amber-300'
-                              : 'bg-slate-200/70 dark:bg-slate-800 text-slate-500'
-                          }`}
-                        >
-                          {item.is_due ? 'Due Now' : formatDateShort(item.next_date)}
-                        </span>
-                      </div>
-                      <div className="text-xs text-slate-500 truncate mt-0.5">
-                        {item.account_name} · {item.frequency}
-                        {item.category_name ? ` · ${item.category_name}` : item.is_income ? ' · Income' : ''}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span
-                        className={`text-sm font-bold tabular-nums mr-1 ${
-                          item.amount > 0 ? 'text-[#116A36] dark:text-emerald-400' : ''
-                        }`}
-                      >
-                        {formatCurrency(item.amount, { showSign: item.amount > 0 })}
-                      </span>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleApproveScheduled(item);
-                        }}
-                        disabled={busyId === item.id}
-                        title="Approve & Enter into Register"
-                        className="px-2.5 py-1 rounded-md bg-[#1EA85C] hover:bg-[#178F4D] text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        Approve
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleSkipScheduled(item);
-                        }}
-                        disabled={busyId === item.id}
-                        title="Skip this occurrence"
-                        className="p-1.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-                      >
-                        <SkipForward className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+        <ScheduledCard
+          items={scheduled}
+          onAddScheduled={onAddScheduled}
+          onEditScheduled={onEditScheduled}
+          onMutated={async () => {
+            await loadTransactions();
+            onDataChanged();
+          }}
+        />
 
         <TransactionTable
           transactions={transactions}

@@ -174,17 +174,31 @@ export interface Transaction {
   splits: TransactionSplit[];
 }
 
+export type ScheduledFrequency =
+  | 'once'
+  | 'weekly'
+  | 'biweekly'
+  | 'semimonthly'
+  | 'semimonthly_end'
+  | 'every_4_weeks'
+  | 'monthly'
+  | 'quarterly'
+  | 'semiannually'
+  | 'yearly';
+
 export interface ScheduledTransaction {
   id: number;
   account_id: number;
   next_date: string;
-  frequency: 'once' | 'weekly' | 'biweekly' | 'monthly' | 'yearly';
+  frequency: ScheduledFrequency;
   payee: string;
   category_id: number | null;
   is_income: number;
   transfer_account_id: number | null;
   amount: number;
   memo: string;
+  auto_post: number;
+  end_date: string | null;
   active: number;
   account_name?: string;
   category_name?: string | null;

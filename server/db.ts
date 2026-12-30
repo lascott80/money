@@ -120,13 +120,18 @@ export function initDb() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
       next_date TEXT NOT NULL,
-      frequency TEXT NOT NULL CHECK (frequency IN ('once', 'weekly', 'biweekly', 'monthly', 'yearly')),
+      frequency TEXT NOT NULL CHECK (frequency IN (
+        'once', 'weekly', 'biweekly', 'semimonthly', 'semimonthly_end',
+        'every_4_weeks', 'monthly', 'quarterly', 'semiannually', 'yearly'
+      )),
       payee TEXT NOT NULL DEFAULT '',
       category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
       is_income INTEGER NOT NULL DEFAULT 0 CHECK (is_income IN (0, 1)),
       transfer_account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
       amount INTEGER NOT NULL,
       memo TEXT NOT NULL DEFAULT '',
+      auto_post INTEGER NOT NULL DEFAULT 0 CHECK (auto_post IN (0, 1)),
+      end_date TEXT DEFAULT NULL,
       active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
       created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -155,6 +160,55 @@ function runMigrations() {
   ensureColumn('categories', 'notes', "TEXT NOT NULL DEFAULT ''");
 
   ensureColumn('transactions', 'flag', 'TEXT DEFAULT NULL');
+
+  // Migrate scheduled_transactions table if it still has the legacy CHECK constraint (missing semimonthly/auto_post/end_date)
+  const schedSchema = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'scheduled_transactions'")
+    .get() as { sql: string } | undefined;
+  if (schedSchema && !schedSchema.sql.includes('semimonthly')) {
+    db.pragma('foreign_keys = OFF');
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE scheduled_transactions_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          next_date TEXT NOT NULL,
+          frequency TEXT NOT NULL CHECK (frequency IN (
+            'once', 'weekly', 'biweekly', 'semimonthly', 'semimonthly_end',
+            'every_4_weeks', 'monthly', 'quarterly', 'semiannually', 'yearly'
+          )),
+          payee TEXT NOT NULL DEFAULT '',
+          category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+          is_income INTEGER NOT NULL DEFAULT 0 CHECK (is_income IN (0, 1)),
+          transfer_account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+          amount INTEGER NOT NULL,
+          memo TEXT NOT NULL DEFAULT '',
+          auto_post INTEGER NOT NULL DEFAULT 0 CHECK (auto_post IN (0, 1)),
+          end_date TEXT DEFAULT NULL,
+          active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+          created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        INSERT INTO scheduled_transactions_new (
+          id, account_id, next_date, frequency, payee, category_id, is_income,
+          transfer_account_id, amount, memo, auto_post, end_date, active, created_by, created_at
+        )
+        SELECT
+          id, account_id, next_date, frequency, payee, category_id, is_income,
+          transfer_account_id, amount, memo, 0, NULL, active, created_by, created_at
+        FROM scheduled_transactions;
+
+        DROP TABLE scheduled_transactions;
+        ALTER TABLE scheduled_transactions_new RENAME TO scheduled_transactions;
+        CREATE INDEX IF NOT EXISTS idx_scheduled_next_date ON scheduled_transactions(next_date);
+      `);
+    })();
+    db.pragma('foreign_keys = ON');
+  } else {
+    ensureColumn('scheduled_transactions', 'auto_post', 'INTEGER NOT NULL DEFAULT 0');
+    ensureColumn('scheduled_transactions', 'end_date', 'TEXT DEFAULT NULL');
+  }
 
   // Seed payees table from any existing non-transfer transactions & scheduled items
   db.exec(`

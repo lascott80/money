@@ -25,6 +25,7 @@ import {
   RefreshCw,
   StickyNote,
   MoreHorizontal,
+  CalendarClock,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import {
@@ -34,12 +35,15 @@ import {
   formatDateShort,
   formatMonthLabel,
   getCurrentMonth,
+  getMonthRange,
   shiftMonth,
 } from '../lib/format';
+import { expandOccurrencesInRange } from '../lib/schedule';
 import type {
   BudgetCategoryItem,
   BudgetGroupItem,
   MonthlyBudgetResponse,
+  ScheduledTransaction,
   Transaction,
 } from '../lib/types';
 import { ResponsiveModal } from '../components/ResponsiveModal';
@@ -48,6 +52,7 @@ import { useUndo } from '../context/UndoContext';
 
 interface BudgetPageProps {
   refreshKey: number;
+  scheduled?: ScheduledTransaction[];
   onDataChanged: () => void;
   onFilterCategory: (categoryId: number) => void;
   onOpenAllActivity: () => void;
@@ -359,6 +364,7 @@ function YnabProgressBar({
 
 export function BudgetPage({
   refreshKey,
+  scheduled = [],
   onDataChanged,
   onFilterCategory,
   onOpenAllActivity,
@@ -1315,6 +1321,29 @@ export function BudgetPage({
   const totalUnderfunded = data?.summary.total_underfunded ?? 0;
   const isCurrentMonth = month === getCurrentMonth();
 
+  // Scheduled paychecks & bills projected for the currently viewed month
+  const { scheduledMonthIncome, scheduledMonthIncomeCount, scheduledByCategory } = useMemo(() => {
+    const { start, end } = getMonthRange(month);
+    const occs = expandOccurrencesInRange(scheduled, start, end);
+    let incTotal = 0;
+    let incCount = 0;
+    const byCat = new Map<number, number>();
+    for (const { item } of occs) {
+      if (item.transfer_account_id) continue;
+      if (item.is_income === 1 || item.amount > 0) {
+        incTotal += Math.abs(item.amount);
+        incCount++;
+      } else if (item.category_id) {
+        byCat.set(item.category_id, (byCat.get(item.category_id) ?? 0) + Math.abs(item.amount));
+      }
+    }
+    return {
+      scheduledMonthIncome: incTotal,
+      scheduledMonthIncomeCount: incCount,
+      scheduledByCategory: byCat,
+    };
+  }, [scheduled, month]);
+
   // Shared Inspector Detail Content (used in both Desktop Right Panel and Mobile Bottom Sheet!)
   const renderSelectedDetailContent = () => {
     if (selectedCategory && selectedGroup) {
@@ -1961,11 +1990,28 @@ export function BudgetPage({
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none">
                     Expected Income
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Actual{' '}
-                    <span className="font-semibold text-[#116A36] dark:text-emerald-400 tabular-nums">
-                      {formatCurrency(data.income.actual)}
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                    <span>
+                      Actual{' '}
+                      <span className="font-semibold text-[#116A36] dark:text-emerald-400 tabular-nums">
+                        {formatCurrency(data.income.actual)}
+                      </span>
                     </span>
+                    {scheduledMonthIncome > 0 && data.income.budgeted !== scheduledMonthIncome && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSaveIncomeBudget(scheduledMonthIncome);
+                        }}
+                        title={`Set Expected Income from ${scheduledMonthIncomeCount} scheduled paycheck${
+                          scheduledMonthIncomeCount === 1 ? '' : 's'
+                        } this month`}
+                        className="px-1.5 py-0.5 rounded bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF] text-[10px] font-bold hover:brightness-95 transition cursor-pointer tabular-nums"
+                      >
+                        Use {formatCurrency(scheduledMonthIncome)}
+                      </button>
+                    )}
                   </div>
                 </div>
                 <BudgetAmountCell
@@ -2575,6 +2621,18 @@ export function BudgetPage({
                                           </span>
                                         )}
 
+                                        {!isGroupMode && (scheduledByCategory.get(cat.id) ?? 0) > 0 && (
+                                          <span
+                                            title={`Scheduled bills this month: ${formatCurrency(
+                                              scheduledByCategory.get(cat.id) ?? 0
+                                            )}`}
+                                            className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#EEF2FF] text-[#3B5EDA] dark:bg-indigo-500/20 dark:text-[#8CA4FF] shrink-0 tabular-nums"
+                                          >
+                                            <CalendarClock className="w-2.5 h-2.5" />
+                                            {formatCurrency(scheduledByCategory.get(cat.id) ?? 0)}
+                                          </span>
+                                        )}
+
                                         {cat.notes && (
                                           <span title={cat.notes} className="text-slate-400 shrink-0 hidden sm:inline">
                                             <StickyNote className="w-3 h-3" />
@@ -2789,6 +2847,16 @@ export function BudgetPage({
           {keypadMode && activeEditTarget && !organizeMode && (() => {
             const quickActions: KeypadQuickAction[] = [];
             if (activeEditTarget.targetType === 'income') {
+              if (
+                scheduledMonthIncome > 0 &&
+                scheduledMonthIncome !== activeEditTarget.budgeted
+              ) {
+                quickActions.push({
+                  label: `Scheduled Paychecks (${formatCurrency(scheduledMonthIncome)})`,
+                  cents: scheduledMonthIncome,
+                  tone: 'indigo',
+                });
+              }
               if (data && data.income.actual > 0 && data.income.actual !== activeEditTarget.budgeted) {
                 quickActions.push({
                   label: `Match Actual (${formatCurrency(data.income.actual)})`,

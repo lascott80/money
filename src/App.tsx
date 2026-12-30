@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { App as KonstaApp } from 'konsta/react';
 import { useAuth } from './context/AuthContext';
 import { useTheme } from './context/ThemeContext';
+import { useUndo } from './context/UndoContext';
 import { api } from './lib/api';
 import type { Account, CategoryGroup, PayeeInfo, ScheduledTransaction, Transaction } from './lib/types';
 import { Layout, type NavTab } from './components/Layout';
@@ -56,6 +57,7 @@ function buildPathForRoute(tab: NavTab, accountId: number | null): string {
 export default function App() {
   const { user, loading } = useAuth();
   const { resolved } = useTheme();
+  const { showToast } = useUndo();
 
   const initialRoute = parseRouteFromLocation();
   const [activeTab, setActiveTabState] = useState<NavTab>(initialRoute.tab);
@@ -87,9 +89,14 @@ export default function App() {
     account: null,
   });
 
-  const [schedModal, setSchedModal] = useState<{ opened: boolean; item: ScheduledTransaction | null }>({
+  const [schedModal, setSchedModal] = useState<{
+    opened: boolean;
+    item: ScheduledTransaction | null;
+    defaultAccountId: number | null;
+  }>({
     opened: false,
     item: null,
+    defaultAccountId: null,
   });
 
   const navigate = useCallback((nextTab: NavTab, nextAccountId: number | null = null, replace = false) => {
@@ -118,17 +125,28 @@ export default function App() {
 
   const loadSharedData = useCallback(async () => {
     if (!user) return;
-    const [accRes, catRes, payeeRes, schedRes] = await Promise.all([
+    // Call /api/scheduled first so any due auto-post bills/paychecks land before fetching balances
+    const schedRes = await api.get<{ scheduled: ScheduledTransaction[]; auto_posted_count?: number }>(
+      '/api/scheduled'
+    );
+    const [accRes, catRes, payeeRes] = await Promise.all([
       api.get<{ accounts: Account[] }>('/api/accounts'),
       api.get<{ groups: CategoryGroup[] }>('/api/categories'),
       api.get<{ payees: PayeeInfo[] }>('/api/payees'),
-      api.get<{ scheduled: ScheduledTransaction[] }>('/api/scheduled'),
     ]);
     setAccounts(accRes.accounts);
     setCategoryGroups(catRes.groups);
     setPayees(payeeRes.payees);
     setScheduled(schedRes.scheduled);
-  }, [user]);
+    if (schedRes.auto_posted_count && schedRes.auto_posted_count > 0) {
+      showToast(
+        `Auto-entered ${schedRes.auto_posted_count} scheduled transaction${
+          schedRes.auto_posted_count === 1 ? '' : 's'
+        }`
+      );
+      setRefreshKey((k) => k + 1);
+    }
+  }, [user, showToast]);
 
   useEffect(() => {
     loadSharedData();
@@ -224,12 +242,24 @@ export default function App() {
                 onOpenBudget={() => navigate('budget')}
                 onOpenActivity={() => navigate('transactions')}
                 onOpenReflect={() => navigate('reports')}
+                onAddScheduled={() =>
+                  setSchedModal({
+                    opened: true,
+                    item: null,
+                    defaultAccountId:
+                      accounts.find((a) => a.closed === 0 && a.on_budget === 1)?.id || accounts[0]?.id || null,
+                  })
+                }
+                onEditScheduled={(item) =>
+                  setSchedModal({ opened: true, item, defaultAccountId: item.account_id })
+                }
               />
             )}
 
             {activeTab === 'budget' && (
               <BudgetPage
                 refreshKey={refreshKey}
+                scheduled={scheduled}
                 onDataChanged={handleDataChanged}
                 onFilterCategory={(catId) => {
                   setFilterCatId(catId);
@@ -244,6 +274,7 @@ export default function App() {
                 accounts={accounts}
                 categoryGroups={categoryGroups}
                 payees={payees}
+                scheduled={scheduled}
                 selectedAccountId={selectedAccountId}
                 onSelectAccount={handleSelectAccount}
                 refreshKey={refreshKey}
@@ -255,6 +286,12 @@ export default function App() {
                 }
                 onEditTransaction={(tx) =>
                   setTxModal({ opened: true, transaction: tx, defaultAccountId: tx.account_id })
+                }
+                onAddScheduled={(accountId) =>
+                  setSchedModal({ opened: true, item: null, defaultAccountId: accountId })
+                }
+                onEditScheduled={(item) =>
+                  setSchedModal({ opened: true, item, defaultAccountId: item.account_id })
                 }
                 onDataChanged={handleDataChanged}
               />
@@ -275,8 +312,12 @@ export default function App() {
                 onEditTransaction={(tx) =>
                   setTxModal({ opened: true, transaction: tx, defaultAccountId: tx.account_id })
                 }
-                onAddScheduled={() => setSchedModal({ opened: true, item: null })}
-                onEditScheduled={(item) => setSchedModal({ opened: true, item })}
+                onAddScheduled={() =>
+                  setSchedModal({ opened: true, item: null, defaultAccountId: null })
+                }
+                onEditScheduled={(item) =>
+                  setSchedModal({ opened: true, item, defaultAccountId: item.account_id })
+                }
                 onDataChanged={handleDataChanged}
               />
             )}
@@ -334,10 +375,11 @@ export default function App() {
           <ScheduledSheet
             opened={schedModal.opened}
             item={schedModal.item}
+            defaultAccountId={schedModal.defaultAccountId}
             accounts={accounts}
             categoryGroups={categoryGroups}
             payees={payees}
-            onClose={() => setSchedModal({ opened: false, item: null })}
+            onClose={() => setSchedModal({ opened: false, item: null, defaultAccountId: null })}
             onSaved={handleDataChanged}
           />
         </>
