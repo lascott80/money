@@ -3,6 +3,10 @@ import {
   Plus,
   Wallet,
   Landmark,
+  CreditCard,
+  PiggyBank,
+  Banknote,
+  Home,
   AlertTriangle,
   CalendarClock,
   Check,
@@ -10,9 +14,11 @@ import {
   Target,
   TrendingUp,
   ArrowRight,
+  ArrowLeftRight,
+  ArrowDownLeft,
   Lock,
   Sparkles,
-  PieChart,
+  Receipt,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -42,6 +48,36 @@ interface DashboardPageProps {
   onOpenBudget: () => void;
   onOpenActivity: () => void;
   onOpenReflect: () => void;
+}
+
+const GROUP_DOT_COLORS = [
+  '#3B5EDA',
+  '#1EA85C',
+  '#F59E0B',
+  '#8B5CF6',
+  '#EC4899',
+  '#0EA5E9',
+  '#14B8A6',
+  '#F97316',
+];
+
+function getAccountIcon(type: Account['type']) {
+  switch (type) {
+    case 'checking':
+      return <Landmark className="w-3.5 h-3.5 text-[#3B5EDA]" />;
+    case 'savings':
+      return <PiggyBank className="w-3.5 h-3.5 text-emerald-500" />;
+    case 'credit':
+      return <CreditCard className="w-3.5 h-3.5 text-violet-500" />;
+    case 'cash':
+      return <Banknote className="w-3.5 h-3.5 text-teal-500" />;
+    case 'investment':
+      return <TrendingUp className="w-3.5 h-3.5 text-sky-500" />;
+    case 'loan':
+      return <Home className="w-3.5 h-3.5 text-rose-500" />;
+    default:
+      return <TrendingUp className="w-3.5 h-3.5 text-amber-500" />;
+  }
 }
 
 export function DashboardPage({
@@ -113,27 +149,39 @@ export function DashboardPage({
       await loadDashboard();
       onDataChanged();
       if (res.updated_count > 0) {
-        showToast(`Funded ${res.updated_count} underfunded target${res.updated_count === 1 ? '' : 's'}`, async () => {
-          await Promise.all(
-            res.previous.map((p) =>
-              api.put('/api/budget/allocation', {
-                month: currentMonth,
-                target_type: p.target_type,
-                target_id: p.target_id,
-                budgeted: p.budgeted,
-              })
-            )
-          );
-          await loadDashboard();
-          onDataChanged();
-        });
+        showToast(
+          `Funded ${res.updated_count} underfunded target${res.updated_count === 1 ? '' : 's'}`,
+          async () => {
+            await Promise.all(
+              res.previous.map((p) =>
+                api.put('/api/budget/allocation', {
+                  month: currentMonth,
+                  target_type: p.target_type,
+                  target_id: p.target_id,
+                  budgeted: p.budgeted,
+                })
+              )
+            );
+            await loadDashboard();
+            onDataChanged();
+          }
+        );
       }
     } finally {
       setFundingUnderfunded(false);
     }
   };
 
-  // Key budget spotlight items (overspent first, then underfunded, then highest activity)
+  // Consistent group color map matching BudgetPage & TransactionTable
+  const groupColorByName = useMemo(() => {
+    const m = new Map<string, string>();
+    budget?.groups.forEach((g, idx) => {
+      m.set(g.name, GROUP_DOT_COLORS[idx % GROUP_DOT_COLORS.length]);
+    });
+    return m;
+  }, [budget]);
+
+  // Key budget spotlight items
   const { overspentList, spotlightItems } = useMemo(() => {
     if (!budget) return { overspentList: [], spotlightItems: [] };
 
@@ -141,6 +189,7 @@ export function DashboardPage({
       key: string;
       name: string;
       groupName: string;
+      dotColor: string;
       budgeted: number;
       activity: number;
       available: number;
@@ -149,12 +198,14 @@ export function DashboardPage({
     };
 
     const all: Item[] = [];
-    for (const g of budget.groups) {
+    budget.groups.forEach((g, gIdx) => {
+      const dotColor = GROUP_DOT_COLORS[gIdx % GROUP_DOT_COLORS.length];
       if (g.budget_mode === 'group') {
         all.push({
           key: `group:${g.id}`,
           name: g.name,
           groupName: 'Group Pool',
+          dotColor,
           budgeted: g.budgeted,
           activity: g.activity,
           available: g.available,
@@ -167,6 +218,7 @@ export function DashboardPage({
             key: `cat:${c.id}`,
             name: c.name,
             groupName: g.name,
+            dotColor,
             budgeted: c.budgeted,
             activity: c.activity,
             available: c.available,
@@ -175,7 +227,7 @@ export function DashboardPage({
           });
         }
       }
-    }
+    });
 
     const overspent = all.filter((i) => i.available < 0).sort((a, b) => a.available - b.available);
 
@@ -224,24 +276,31 @@ export function DashboardPage({
 
   const leftToBudget = budget?.summary.left_to_budget ?? 0;
   const totalUnderfunded = budget?.summary.total_underfunded ?? 0;
+  const totalBudgeted = budget?.summary.total_budgeted ?? 0;
   const totalSpent = budget ? Math.abs(Math.min(0, budget.summary.total_activity)) : 0;
+  const spentPacePct = totalBudgeted > 0 ? Math.min(100, (totalSpent / totalBudgeted) * 100) : 0;
+  const overBudgetPace = totalBudgeted > 0 && totalSpent > totalBudgeted;
 
   return (
-    <div className="min-h-full bg-[#F7F8FA] dark:bg-[#111520] px-4 py-4 md:px-6 md:py-6">
-      <div className="max-w-5xl mx-auto space-y-5">
-        {/* Top Hero Card */}
-        <div className="rounded-2xl bg-gradient-to-br from-[#1E2952] via-[#26356A] to-[#3B5EDA] text-white p-5 md:p-6 shadow-md">
+    <div className="min-h-full bg-[#F7F8FA] dark:bg-[#111520] px-4 py-4 sm:px-5 md:px-6 md:py-6">
+      <div className="max-w-5xl mx-auto space-y-4 sm:space-y-5">
+        {/* Elevated Hero Card with Monthly Spending Pace */}
+        <div className="rounded-2xl bg-gradient-to-br from-[#1E2952] via-[#25346B] to-[#3B5EDA] text-white p-5 sm:p-6 shadow-md">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <div className="text-xs font-semibold uppercase tracking-wider text-indigo-200/80">
-                {formatMonthLabel(currentMonth)} · Welcome back, {user?.display_name}
+              <div className="flex items-center gap-2 text-xs font-semibold text-indigo-200/85">
+                <span className="px-2 py-0.5 rounded-full bg-white/12 text-white text-[11px] font-bold">
+                  {formatMonthLabel(currentMonth)}
+                </span>
+                <span>Welcome back, {user?.display_name}</span>
               </div>
-              <div className="mt-2 flex items-baseline gap-3 flex-wrap">
-                <span className="text-3xl md:text-4xl font-extrabold tabular-nums tracking-tight">
+
+              <div className="mt-3 flex items-baseline gap-3 flex-wrap">
+                <span className="text-3xl sm:text-4xl font-extrabold tabular-nums tracking-tight leading-none">
                   {budget ? formatCurrency(leftToBudget) : '—'}
                 </span>
                 <span
-                  className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wide ${
                     leftToBudget > 0
                       ? 'bg-emerald-400/20 text-emerald-200'
                       : leftToBudget < 0
@@ -253,7 +312,7 @@ export function DashboardPage({
                     ? 'Ready to Assign'
                     : leftToBudget < 0
                       ? 'Overbudgeted'
-                      : 'All Money Assigned'}
+                      : 'All Assigned'}
                 </span>
               </div>
             </div>
@@ -268,7 +327,7 @@ export function DashboardPage({
               </button>
               <button
                 onClick={onOpenBudget}
-                className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-white/14 hover:bg-white/24 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
               >
                 <Wallet className="w-3.5 h-3.5" />
                 Budget
@@ -276,35 +335,86 @@ export function DashboardPage({
             </div>
           </div>
 
-          {/* Compact KPI Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-4 border-t border-white/15">
-            <button onClick={onOpenBudget} className="text-left group cursor-pointer">
-              <div className="text-[11px] text-indigo-200/80 font-medium">Spent This Month</div>
-              <div className="text-base md:text-lg font-bold tabular-nums mt-0.5 group-hover:underline">
+          {/* Monthly Budget Spending Pace Bar */}
+          {budget && totalBudgeted > 0 && (
+            <div className="mt-4 pt-3.5 border-t border-white/12">
+              <div className="flex items-center justify-between text-[11px] text-indigo-100/90 mb-1.5">
+                <span className="font-medium">
+                  Monthly Budget Pace · <strong className="tabular-nums">{Math.round(spentPacePct)}%</strong> spent
+                </span>
+                <span className="tabular-nums text-indigo-200">
+                  {formatCurrency(totalSpent)} of {formatCurrency(totalBudgeted)}
+                </span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    overBudgetPace
+                      ? 'bg-rose-400'
+                      : spentPacePct >= 85
+                        ? 'bg-amber-300'
+                        : 'bg-emerald-300'
+                  }`}
+                  style={{ width: `${spentPacePct}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Compact 4-KPI Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 mt-4 pt-3.5 border-t border-white/12">
+            <button
+              onClick={onOpenBudget}
+              className="text-left p-2 -m-1 rounded-xl hover:bg-white/8 transition cursor-pointer"
+            >
+              <div className="text-[10px] uppercase tracking-wider text-indigo-200/80 font-bold">
+                Spent This Month
+              </div>
+              <div className="text-base sm:text-lg font-bold tabular-nums mt-0.5">
                 {budget ? formatCurrency(totalSpent) : '—'}
               </div>
             </button>
-            <button onClick={() => onSelectAccount(null)} className="text-left group cursor-pointer">
-              <div className="text-[11px] text-indigo-200/80 font-medium">Cash & Savings</div>
-              <div className="text-base md:text-lg font-bold tabular-nums mt-0.5 group-hover:underline">
+
+            <button
+              onClick={() => onSelectAccount(null)}
+              className="text-left p-2 -m-1 rounded-xl hover:bg-white/8 transition cursor-pointer"
+            >
+              <div className="text-[10px] uppercase tracking-wider text-indigo-200/80 font-bold">
+                Cash & Savings
+              </div>
+              <div className="text-base sm:text-lg font-bold tabular-nums mt-0.5">
                 {formatCurrency(cashOnHand)}
               </div>
             </button>
-            <button onClick={() => onSelectAccount(null)} className="text-left group cursor-pointer">
-              <div className="text-[11px] text-indigo-200/80 font-medium">Credit Card Debt</div>
+
+            <button
+              onClick={() => onSelectAccount(null)}
+              className="text-left p-2 -m-1 rounded-xl hover:bg-white/8 transition cursor-pointer"
+            >
+              <div className="text-[10px] uppercase tracking-wider text-indigo-200/80 font-bold">
+                Credit Debt
+              </div>
               <div
-                className={`text-base md:text-lg font-bold tabular-nums mt-0.5 group-hover:underline ${
+                className={`text-base sm:text-lg font-bold tabular-nums mt-0.5 ${
                   creditDebt > 0 ? 'text-rose-200' : 'text-emerald-200'
                 }`}
               >
                 {formatCurrency(creditDebt)}
               </div>
             </button>
-            <button onClick={onOpenReflect} className="text-left group cursor-pointer">
-              <div className="text-[11px] text-indigo-200/80 font-medium flex items-center gap-1">
+
+            <button
+              onClick={onOpenReflect}
+              className="text-left p-2 -m-1 rounded-xl hover:bg-white/8 transition cursor-pointer"
+            >
+              <div className="text-[10px] uppercase tracking-wider text-indigo-200/80 font-bold flex items-center gap-1">
                 Net Worth <TrendingUp className="w-3 h-3" />
               </div>
-              <div className="text-base md:text-lg font-bold tabular-nums mt-0.5 text-emerald-200 group-hover:underline">
+              <div
+                className={`text-base sm:text-lg font-bold tabular-nums mt-0.5 ${
+                  netWorth < 0 ? 'text-rose-200' : 'text-emerald-200'
+                }`}
+              >
                 {formatCurrency(netWorth)}
               </div>
             </button>
@@ -320,15 +430,17 @@ export function DashboardPage({
             {overspentList.length > 0 && (
               <button
                 onClick={onOpenBudget}
-                className="p-3.5 rounded-xl bg-[#FDE2E2]/80 dark:bg-red-500/15 border border-red-200 dark:border-red-500/30 text-left flex items-center justify-between gap-3 hover:brightness-95 transition cursor-pointer"
+                className="p-3.5 rounded-xl bg-white dark:bg-[#161B26] border border-red-200 dark:border-red-500/35 border-l-4 border-l-[#E11D48] text-left flex items-center justify-between gap-3 hover:bg-red-50/40 dark:hover:bg-red-500/10 transition cursor-pointer shadow-2xs"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <AlertTriangle className="w-4 h-4 text-[#B91C1C] dark:text-red-400 shrink-0" />
+                  <div className="h-8 w-8 rounded-lg bg-[#FDE2E2] dark:bg-red-500/20 text-[#B91C1C] dark:text-red-300 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-4 h-4" />
+                  </div>
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-[#991B1B] dark:text-red-300">
                       {overspentList.length} Overspent Categor{overspentList.length === 1 ? 'y' : 'ies'}
                     </div>
-                    <div className="text-[11px] text-red-700/80 dark:text-red-300/80 truncate">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                       {overspentList.map((o) => `${o.name} (${formatCurrency(o.available)})`).join(', ')}
                     </div>
                   </div>
@@ -340,34 +452,37 @@ export function DashboardPage({
             {budget && budget.uncategorized.count > 0 && (
               <button
                 onClick={onOpenActivity}
-                className="p-3.5 rounded-xl bg-[#FEF3C7] dark:bg-amber-500/15 border border-amber-300/70 dark:border-amber-500/30 text-left flex items-center justify-between gap-3 hover:brightness-95 transition cursor-pointer"
+                className="p-3.5 rounded-xl bg-white dark:bg-[#161B26] border border-amber-200 dark:border-amber-500/35 border-l-4 border-l-amber-400 text-left flex items-center justify-between gap-3 hover:bg-amber-50/40 dark:hover:bg-amber-500/10 transition cursor-pointer shadow-2xs"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <AlertTriangle className="w-4 h-4 text-[#9A5B04] dark:text-amber-300 shrink-0" />
+                  <div className="h-8 w-8 rounded-lg bg-[#FEF0C7] dark:bg-amber-500/20 text-[#9A5B04] dark:text-amber-300 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-4 h-4" />
+                  </div>
                   <div className="min-w-0">
-                    <div className="text-xs font-bold text-[#9A5B04] dark:text-amber-300">
-                      {budget.uncategorized.count} Uncategorized Transaction
-                      {budget.uncategorized.count === 1 ? '' : 's'}
+                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                      {budget.uncategorized.count} Needs Category
                     </div>
-                    <div className="text-[11px] text-amber-800/80 dark:text-amber-300/80">
-                      {formatCurrency(budget.uncategorized.amount)} needs a category this month
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {formatCurrency(budget.uncategorized.amount)} uncategorized this month
                     </div>
                   </div>
                 </div>
-                <ArrowRight className="w-4 h-4 text-[#9A5B04] dark:text-amber-300 shrink-0" />
+                <ArrowRight className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0" />
               </button>
             )}
 
             {totalUnderfunded > 0 && (
-              <div className="p-3.5 rounded-xl bg-white dark:bg-[#161B26] border border-amber-200 dark:border-amber-500/30 flex items-center justify-between gap-3">
+              <div className="p-3.5 rounded-xl bg-white dark:bg-[#161B26] border border-amber-200 dark:border-amber-500/35 border-l-4 border-l-amber-400 flex items-center justify-between gap-3 shadow-2xs">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <Target className="w-4 h-4 text-amber-500 shrink-0" />
+                  <div className="h-8 w-8 rounded-lg bg-[#FEF0C7] dark:bg-amber-500/20 text-[#9A5B04] dark:text-amber-300 flex items-center justify-center shrink-0">
+                    <Target className="w-4 h-4" />
+                  </div>
                   <div className="min-w-0">
-                    <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
                       Underfunded Targets
                     </div>
                     <div className="text-[11px] text-slate-500 tabular-nums">
-                      {formatCurrency(totalUnderfunded)} needed to meet monthly goals
+                      {formatCurrency(totalUnderfunded)} needed for monthly goals
                     </div>
                   </div>
                 </div>
@@ -385,15 +500,17 @@ export function DashboardPage({
             {dueScheduled.length > 0 && (
               <button
                 onClick={onOpenActivity}
-                className="p-3.5 rounded-xl bg-[#EEF2FF] dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-500/30 text-left flex items-center justify-between gap-3 hover:brightness-95 transition cursor-pointer"
+                className="p-3.5 rounded-xl bg-white dark:bg-[#161B26] border border-indigo-200 dark:border-indigo-500/35 border-l-4 border-l-[#3B5EDA] text-left flex items-center justify-between gap-3 hover:bg-indigo-50/40 dark:hover:bg-indigo-500/10 transition cursor-pointer shadow-2xs"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <CalendarClock className="w-4 h-4 text-[#3B5EDA] dark:text-[#8CA4FF] shrink-0" />
+                  <div className="h-8 w-8 rounded-lg bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF] flex items-center justify-center shrink-0">
+                    <CalendarClock className="w-4 h-4" />
+                  </div>
                   <div className="min-w-0">
-                    <div className="text-xs font-bold text-[#1E2952] dark:text-indigo-200">
+                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
                       {dueScheduled.length} Recurring Bill{dueScheduled.length === 1 ? '' : 's'} Due
                     </div>
-                    <div className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80 truncate">
+                    <div className="text-[11px] text-slate-500 truncate">
                       Approve below or in All Accounts
                     </div>
                   </div>
@@ -407,7 +524,7 @@ export function DashboardPage({
         {/* Main 2-Column Responsive Dashboard Grid (1-col iPhone, 2-col iPad/Desktop) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
           {/* Budget Snapshot */}
-          <section className="rounded-2xl bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
+          <section className="rounded-2xl bg-white dark:bg-[#161B26] border border-slate-200/90 dark:border-slate-800 overflow-hidden shadow-2xs">
             <div className="px-4 py-3 bg-[#F4F6FA] dark:bg-[#1A2030] border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
                 <Wallet className="w-3.5 h-3.5 text-[#3B5EDA]" />
@@ -436,8 +553,10 @@ export function DashboardPage({
                   const spent = item.activity < 0 ? Math.abs(item.activity) : 0;
                   const pool = Math.max(item.budgeted, item.available + spent);
                   const spentPct = pool > 0 ? Math.min(100, (spent / pool) * 100) : 0;
+                  const remainingPct = Math.max(0, 100 - spentPct);
                   const over = item.available < 0;
                   const under = !over && item.underfunded > 0;
+                  const warn = !over && !under && pool > 0 && spentPct >= 85;
                   return (
                     <button
                       key={item.key}
@@ -446,10 +565,14 @@ export function DashboardPage({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">
-                            {item.name}
+                          <div className="text-sm font-semibold text-slate-800 dark:text-slate-100 truncate flex items-center gap-1.5">
+                            <span
+                              className="h-2 w-2 rounded-full shrink-0"
+                              style={{ backgroundColor: item.dotColor }}
+                            />
+                            <span className="truncate">{item.name}</span>
                           </div>
-                          <div className="text-[11px] text-slate-400 truncate">
+                          <div className="text-[11px] text-slate-400 truncate pl-3.5">
                             {item.groupName} · Spent {formatCurrency(spent)} of {formatCurrency(item.budgeted)}
                           </div>
                         </div>
@@ -457,7 +580,7 @@ export function DashboardPage({
                           className={`px-2.5 py-0.5 rounded-full text-xs font-bold tabular-nums shrink-0 ${
                             over
                               ? 'bg-[#FDE2E2] text-[#B91C1C] dark:bg-red-500/25 dark:text-red-300'
-                              : under
+                              : under || warn
                                 ? 'bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/25 dark:text-amber-300'
                                 : item.available > 0
                                   ? 'bg-[#D7F5E3] text-[#116A36] dark:bg-emerald-500/20 dark:text-emerald-300'
@@ -467,13 +590,32 @@ export function DashboardPage({
                           {formatCurrency(item.available)}
                         </span>
                       </div>
-                      <div className="h-[4px] w-full rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden mt-2">
-                        <div
-                          className={`h-full rounded-full ${
-                            over ? 'bg-[#E11D48]' : under ? 'bg-amber-400' : 'bg-[#1EA85C]'
-                          }`}
-                          style={{ width: `${over ? 100 : Math.max(8, 100 - spentPct)}%` }}
-                        />
+                      <div className="h-[4px] w-full rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden mt-2 flex">
+                        {over ? (
+                          <div className="h-full w-full bg-[#E11D48]" />
+                        ) : under ? (
+                          <div
+                            className="h-full bg-amber-400"
+                            style={{
+                              width: `${item.targetAmount > 0 ? Math.min(100, (item.budgeted / item.targetAmount) * 100) : 0}%`,
+                            }}
+                          />
+                        ) : (
+                          <>
+                            {spentPct > 0 && (
+                              <div
+                                className={`h-full ynab-bar-spent ${warn ? 'bg-amber-400/70' : 'bg-emerald-400/65'}`}
+                                style={{ width: `${spentPct}%` }}
+                              />
+                            )}
+                            {remainingPct > 0 && (
+                              <div
+                                className={`h-full ${warn ? 'bg-amber-500' : 'bg-[#1EA85C]'}`}
+                                style={{ width: `${remainingPct}%` }}
+                              />
+                            )}
+                          </>
+                        )}
                       </div>
                     </button>
                   );
@@ -483,7 +625,7 @@ export function DashboardPage({
           </section>
 
           {/* Accounts at a Glance */}
-          <section className="rounded-2xl bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
+          <section className="rounded-2xl bg-white dark:bg-[#161B26] border border-slate-200/90 dark:border-slate-800 overflow-hidden shadow-2xs">
             <div className="px-4 py-3 bg-[#F4F6FA] dark:bg-[#1A2030] border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
                 <Landmark className="w-3.5 h-3.5 text-[#3B5EDA]" />
@@ -505,9 +647,12 @@ export function DashboardPage({
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
                 {accountsByType.map((section) => (
                   <div key={section.type}>
-                    <div className="px-4 py-1.5 bg-slate-50/80 dark:bg-slate-900/40 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      <span>{section.label}</span>
-                      <span className="tabular-nums">
+                    <div className="px-4 py-1.5 bg-slate-50/90 dark:bg-slate-900/40 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      <span className="flex items-center gap-1.5">
+                        {getAccountIcon(section.type)}
+                        {section.label}
+                      </span>
+                      <span className="tabular-nums text-slate-500 dark:text-slate-400">
                         {formatCurrency(section.items.reduce((s, a) => s + a.balance, 0))}
                       </span>
                     </div>
@@ -547,7 +692,7 @@ export function DashboardPage({
 
           {/* Upcoming / Due Scheduled Bills */}
           {upcomingBills.length > 0 && (
-            <section className="rounded-2xl bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
+            <section className="rounded-2xl bg-white dark:bg-[#161B26] border border-slate-200/90 dark:border-slate-800 overflow-hidden shadow-2xs">
               <div className="px-4 py-3 bg-[#F4F6FA] dark:bg-[#1A2030] border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
                   <CalendarClock className="w-3.5 h-3.5 text-[#3B5EDA]" />
@@ -613,15 +758,15 @@ export function DashboardPage({
             </section>
           )}
 
-          {/* Recent Activity */}
+          {/* Recent Activity (with matching Payee Avatars & Color Dots) */}
           <section
-            className={`rounded-2xl bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs ${
+            className={`rounded-2xl bg-white dark:bg-[#161B26] border border-slate-200/90 dark:border-slate-800 overflow-hidden shadow-2xs ${
               upcomingBills.length === 0 ? 'sm:col-span-2' : ''
             }`}
           >
             <div className="px-4 py-3 bg-[#F4F6FA] dark:bg-[#1A2030] border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                <PieChart className="w-3.5 h-3.5 text-[#3B5EDA]" />
+                <Receipt className="w-3.5 h-3.5 text-[#3B5EDA]" />
                 Recent Activity
               </div>
               <button
@@ -638,59 +783,103 @@ export function DashboardPage({
               </div>
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {recentTx.map((tx) => (
-                  <div
-                    key={tx.id}
-                    onClick={() => onEditTransaction(tx)}
-                    className="px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition cursor-pointer"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {tx.payee ||
-                          (tx.transfer_account_name
-                            ? `Transfer: ${tx.transfer_account_name}`
-                            : 'Untitled')}
-                      </div>
-                      <div className="text-[11px] text-slate-500 truncate">
-                        {formatDateShort(tx.date)} · {tx.account_name} ·{' '}
-                        {tx.is_split
-                          ? `Split (${tx.splits.length})`
-                          : tx.is_income
-                            ? 'Income'
-                            : tx.transfer_account_id
-                              ? 'Transfer'
-                              : tx.category_name || 'Needs Category'}
-                      </div>
-                    </div>
+                {recentTx.map((tx) => {
+                  const title =
+                    tx.payee ||
+                    (tx.transfer_account_name
+                      ? `Transfer: ${tx.transfer_account_name}`
+                      : 'Untitled');
+                  const initial = (title.trim()[0] || '?').toUpperCase();
+                  const dotColor = tx.group_name ? groupColorByName.get(tx.group_name) : undefined;
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span
-                        className={`text-sm font-bold tabular-nums ${
-                          tx.amount > 0 ? 'text-[#116A36] dark:text-emerald-400' : ''
-                        }`}
-                      >
-                        {formatCurrency(tx.amount, { showSign: tx.amount > 0 })}
-                      </span>
-                      {tx.status === 'reconciled' ? (
-                        <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-[#1EA85C]/15 text-[#148044] dark:text-emerald-400">
-                          <Lock className="w-3 h-3" />
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={(e) => handleToggleCleared(e, tx)}
-                          className={`inline-flex items-center justify-center h-5 w-5 rounded-full text-[10px] font-extrabold cursor-pointer ${
-                            tx.status === 'cleared'
-                              ? 'bg-[#1EA85C] text-white'
-                              : 'border border-slate-300 dark:border-slate-600 text-slate-400'
+                  return (
+                    <div
+                      key={tx.id}
+                      onClick={() => onEditTransaction(tx)}
+                      className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        {tx.transfer_account_id ? (
+                          <div className="h-8 w-8 rounded-full bg-slate-100 dark:bg-slate-800 text-[#3B5EDA] dark:text-[#8CA4FF] flex items-center justify-center shrink-0">
+                            <ArrowLeftRight className="w-3.5 h-3.5" />
+                          </div>
+                        ) : tx.is_income || tx.amount > 0 ? (
+                          <div className="h-8 w-8 rounded-full bg-[#D7F5E3] dark:bg-emerald-500/20 text-[#116A36] dark:text-emerald-300 flex items-center justify-center shrink-0">
+                            <ArrowDownLeft className="w-3.5 h-3.5" />
+                          </div>
+                        ) : (
+                          <div
+                            className="h-8 w-8 rounded-full flex items-center justify-center text-xs font-extrabold text-white shrink-0"
+                            style={{ backgroundColor: dotColor || '#475569' }}
+                          >
+                            {initial}
+                          </div>
+                        )}
+
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {title}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate flex items-center gap-1.5">
+                            <span>{formatDateShort(tx.date)}</span>
+                            <span>·</span>
+                            <span className="truncate">{tx.account_name}</span>
+                            <span>·</span>
+                            <span
+                              className={
+                                !tx.category_name &&
+                                !tx.is_income &&
+                                !tx.is_split &&
+                                !tx.transfer_account_id &&
+                                tx.payee !== 'Starting Balance' &&
+                                tx.payee !== 'Reconciliation Balance Adjustment'
+                                  ? 'font-semibold text-[#9A5B04] dark:text-amber-300'
+                                  : ''
+                              }
+                            >
+                              {tx.is_split
+                                ? `Split (${tx.splits.length})`
+                                : tx.is_income
+                                  ? 'Income'
+                                  : tx.transfer_account_id
+                                    ? 'Transfer'
+                                    : tx.payee === 'Starting Balance'
+                                      ? 'Opening Balance'
+                                      : tx.category_name || 'Needs Category'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span
+                          className={`text-sm font-bold tabular-nums ${
+                            tx.amount > 0 ? 'text-[#116A36] dark:text-emerald-400' : ''
                           }`}
                         >
-                          C
-                        </button>
-                      )}
+                          {formatCurrency(tx.amount, { showSign: tx.amount > 0 })}
+                        </span>
+                        {tx.status === 'reconciled' ? (
+                          <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-[#1EA85C]/15 text-[#148044] dark:text-emerald-400">
+                            <Lock className="w-3 h-3" />
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => handleToggleCleared(e, tx)}
+                            className={`inline-flex items-center justify-center h-5 w-5 rounded-full text-[10px] font-extrabold cursor-pointer ${
+                              tx.status === 'cleared'
+                                ? 'bg-[#1EA85C] text-white'
+                                : 'border border-slate-300 dark:border-slate-600 text-slate-400'
+                            }`}
+                          >
+                            C
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
