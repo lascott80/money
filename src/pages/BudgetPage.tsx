@@ -1,0 +1,2439 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  FolderPlus,
+  Layers,
+  ListTree,
+  Plus,
+  ChevronDown,
+  ChevronRight as ChevronRightSmall,
+  Pencil,
+  AlertTriangle,
+  ArrowRightLeft,
+  X,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Sparkles,
+  ExternalLink,
+  GripVertical,
+  Target,
+  RefreshCw,
+  StickyNote,
+} from 'lucide-react';
+import { api } from '../lib/api';
+import {
+  centsToInputString,
+  evaluateCurrencyExpression,
+  formatCurrency,
+  formatDateShort,
+  formatMonthLabel,
+  getCurrentMonth,
+  shiftMonth,
+} from '../lib/format';
+import type {
+  BudgetCategoryItem,
+  BudgetGroupItem,
+  MonthlyBudgetResponse,
+  Transaction,
+} from '../lib/types';
+import { ResponsiveModal } from '../components/ResponsiveModal';
+import { useUndo } from '../context/UndoContext';
+
+interface BudgetPageProps {
+  refreshKey: number;
+  onDataChanged: () => void;
+  onFilterCategory: (categoryId: number) => void;
+  onOpenAllActivity: () => void;
+}
+
+type SelectedTarget =
+  | { type: 'category'; groupId: number; categoryId: number }
+  | { type: 'group'; groupId: number }
+  | null;
+
+interface BudgetTargetOption {
+  key: string; // 'rta' | 'group:<id>' | 'category:<id>'
+  targetType: 'rta' | 'group' | 'category';
+  targetId: number;
+  label: string;
+  groupName?: string;
+  budgeted: number;
+  available: number;
+}
+
+function getAvailablePillClass(
+  available: number,
+  budgeted: number,
+  activity: number,
+  underfunded: number
+): string {
+  if (available < 0) {
+    return 'bg-[#FDE2E2] text-[#B91C1C] dark:bg-red-500/25 dark:text-red-300';
+  }
+  if (underfunded > 0) {
+    return 'bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/25 dark:text-amber-300';
+  }
+  if (available > 0) {
+    const spent = activity < 0 ? Math.abs(activity) : 0;
+    const warn = budgeted > 0 && spent / budgeted >= 0.85;
+    if (warn) {
+      return 'bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/25 dark:text-amber-300';
+    }
+    return 'bg-[#D7F5E3] text-[#116A36] dark:bg-emerald-500/20 dark:text-emerald-300';
+  }
+  return 'bg-slate-200/80 text-slate-500 dark:bg-slate-800 dark:text-slate-400';
+}
+
+function BudgetAmountCell({
+  value,
+  onSave,
+  controlledEditing,
+  onRequestEdit,
+  onEndEdit,
+  onNavigate,
+  align = 'right',
+  placeholder = '$0.00',
+}: {
+  value: number;
+  onSave: (cents: number) => Promise<void>;
+  controlledEditing?: boolean;
+  onRequestEdit?: () => void;
+  onEndEdit?: () => void;
+  onNavigate?: (delta: 1 | -1) => void;
+  align?: 'left' | 'right';
+  placeholder?: string;
+}) {
+  const [localEditing, setLocalEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+
+  const isControlled = controlledEditing !== undefined;
+  const editing = isControlled ? controlledEditing : localEditing;
+
+  useEffect(() => {
+    if (editing) {
+      setDraft(centsToInputString(value));
+    }
+  }, [editing, value]);
+
+  const startEdit = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setDraft(centsToInputString(value));
+    if (isControlled) {
+      onRequestEdit?.();
+    } else {
+      setLocalEditing(true);
+    }
+  };
+
+  const stopEdit = () => {
+    if (isControlled) {
+      onEndEdit?.();
+    } else {
+      setLocalEditing(false);
+    }
+  };
+
+  const commit = async (navDelta?: 1 | -1) => {
+    const trimmed = draft.trim();
+    let next: number;
+    if (trimmed.startsWith('+') || trimmed.startsWith('-')) {
+      const delta = evaluateCurrencyExpression(trimmed);
+      next = Math.max(0, value + delta);
+    } else {
+      next = Math.max(0, evaluateCurrencyExpression(trimmed));
+    }
+
+    if (navDelta && onNavigate) {
+      onNavigate(navDelta);
+    } else {
+      stopEdit();
+    }
+
+    if (next !== value) {
+      await onSave(next);
+    }
+  };
+
+  if (editing) {
+    return (
+      <input
+        autoFocus
+        type="text"
+        inputMode="decimal"
+        value={draft}
+        onClick={(e) => e.stopPropagation()}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => commit()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit(onNavigate ? 1 : undefined);
+          } else if (e.key === 'Tab') {
+            e.preventDefault();
+            commit(onNavigate ? (e.shiftKey ? -1 : 1) : undefined);
+          } else if (e.key === 'ArrowDown' && onNavigate) {
+            e.preventDefault();
+            commit(1);
+          } else if (e.key === 'ArrowUp' && onNavigate) {
+            e.preventDefault();
+            commit(-1);
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            stopEdit();
+          }
+        }}
+        placeholder={placeholder}
+        className={`w-[92px] sm:w-[104px] px-2 py-0.5 text-[13px] font-semibold tabular-nums rounded-md bg-white dark:bg-[#0F1219] border-2 border-[#3B5EDA] outline-none shadow-xs ${
+          align === 'right' ? 'text-right' : 'text-left'
+        }`}
+      />
+    );
+  }
+
+  return (
+    <button
+      onClick={startEdit}
+      className={`px-2 py-0.5 rounded-md text-[13px] font-medium tabular-nums border border-transparent hover:border-slate-300 dark:hover:border-slate-600 hover:bg-white dark:hover:bg-slate-800 transition cursor-text ${
+        align === 'right' ? 'text-right' : 'text-left'
+      } ${value === 0 ? 'text-slate-400 dark:text-slate-500' : 'text-slate-800 dark:text-slate-100'}`}
+      title="Click to edit (Enter/Tab moves to next row; supports 200+45 or +25)"
+    >
+      {formatCurrency(value)}
+    </button>
+  );
+}
+
+function YnabProgressBar({
+  budgeted,
+  activity,
+  available,
+  targetAmount,
+  underfunded,
+}: {
+  budgeted: number;
+  activity: number;
+  available: number;
+  targetAmount: number;
+  underfunded: number;
+}) {
+  const spent = activity < 0 ? Math.abs(activity) : 0;
+
+  if (available < 0) {
+    return (
+      <div className="h-[4px] w-full rounded-full bg-red-200 dark:bg-red-950 overflow-hidden mt-1">
+        <div className="h-full w-full bg-[#E11D48] dark:bg-red-500" />
+      </div>
+    );
+  }
+
+  // Target-aware progress bar when underfunded
+  if (targetAmount > 0 && underfunded > 0) {
+    const fundedPct = Math.min(100, (budgeted / targetAmount) * 100);
+    return (
+      <div className="h-[4px] w-full rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden mt-1">
+        <div
+          className="h-full bg-amber-400 dark:bg-amber-500 transition-all duration-300"
+          style={{ width: `${fundedPct}%` }}
+        />
+      </div>
+    );
+  }
+
+  const totalPool = Math.max(budgeted, available + spent);
+  if (totalPool <= 0 && spent === 0) {
+    return <div className="h-[4px] w-full rounded-full bg-slate-200/70 dark:bg-slate-800 mt-1" />;
+  }
+
+  const spentPct = totalPool > 0 ? Math.min(100, (spent / totalPool) * 100) : 0;
+  const remainingPct = Math.max(0, 100 - spentPct);
+  const warn = totalPool > 0 && spentPct >= 85;
+
+  return (
+    <div className="h-[4px] w-full rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden mt-1 flex">
+      {spentPct > 0 && (
+        <div
+          className={`h-full ynab-bar-spent transition-all duration-300 ${
+            warn ? 'bg-amber-400/70 dark:bg-amber-500/50' : 'bg-emerald-400/65 dark:bg-emerald-500/45'
+          }`}
+          style={{ width: `${spentPct}%` }}
+        />
+      )}
+      {remainingPct > 0 && (
+        <div
+          className={`h-full transition-all duration-300 ${
+            warn ? 'bg-amber-500' : 'bg-[#1EA85C] dark:bg-emerald-500'
+          }`}
+          style={{ width: `${remainingPct}%` }}
+        />
+      )}
+    </div>
+  );
+}
+
+export function BudgetPage({
+  refreshKey,
+  onDataChanged,
+  onFilterCategory,
+  onOpenAllActivity,
+}: BudgetPageProps) {
+  const { showToast } = useUndo();
+
+  const [month, setMonthState] = useState(() => {
+    const q = new URLSearchParams(window.location.search).get('month');
+    if (q && /^\d{4}-\d{2}$/.test(q)) return q;
+    return getCurrentMonth();
+  });
+
+  const setMonth = useCallback((nextOrUpdater: string | ((prev: string) => string)) => {
+    setMonthState((prev) => {
+      const next = typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
+      const url = new URL(window.location.href);
+      if (next === getCurrentMonth()) {
+        url.searchParams.delete('month');
+      } else {
+        url.searchParams.set('month', next);
+      }
+      window.history.replaceState(null, '', url.pathname + url.search);
+      return next;
+    });
+  }, []);
+  const [data, setData] = useState<MonthlyBudgetResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [copying, setCopying] = useState(false);
+  const [autoAssigning, setAutoAssigning] = useState(false);
+  const [collapsed, setCollapsed] = useState<Record<number, boolean>>({});
+  const [filterMode, setFilterMode] = useState<'all' | 'underfunded' | 'overspent'>('all');
+  const [selected, setSelected] = useState<SelectedTarget>(null);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+  const [inspectorTx, setInspectorTx] = useState<Transaction[]>([]);
+  const [loadingInspectorTx, setLoadingInspectorTx] = useState(false);
+
+  // Keyboard flow across Assigned inputs
+  const [activeEditKey, setActiveEditKey] = useState<string | null>(null);
+
+  // Notes & Target draft in Inspector
+  const [notesDraft, setNotesDraft] = useState('');
+  const [targetDraft, setTargetDraft] = useState('');
+
+  // Drag-and-drop state
+  const [dragItem, setDragItem] = useState<
+    { kind: 'group'; id: number } | { kind: 'category'; id: number; groupId: number } | null
+  >(null);
+  const [dragOverKey, setDragOverKey] = useState<string | null>(null);
+
+  // Move Money modal state
+  const [moveModal, setMoveModal] = useState<{
+    opened: boolean;
+    fromKey: string;
+    toKey: string;
+    amountStr: string;
+    saving: boolean;
+    error: string;
+  }>({
+    opened: false,
+    fromKey: 'rta',
+    toKey: '',
+    amountStr: '',
+    saving: false,
+    error: '',
+  });
+
+  // Group / Category editor modal state
+  const [groupModal, setGroupModal] = useState<{
+    opened: boolean;
+    group: BudgetGroupItem | null;
+  }>({ opened: false, group: null });
+  const [groupName, setGroupName] = useState('');
+  const [groupMode, setGroupMode] = useState<'category' | 'group'>('category');
+  const [groupTargetStr, setGroupTargetStr] = useState('');
+  const [groupRollover, setGroupRollover] = useState(false);
+  const [groupNotes, setGroupNotes] = useState('');
+
+  const [catModal, setCatModal] = useState<{
+    opened: boolean;
+    groupId: number;
+    category: BudgetCategoryItem | null;
+  }>({ opened: false, groupId: 0, category: null });
+  const [catName, setCatName] = useState('');
+  const [catTargetStr, setCatTargetStr] = useState('');
+  const [catRollover, setCatRollover] = useState(false);
+  const [catNotes, setCatNotes] = useState('');
+
+  const loadBudget = useCallback(async () => {
+    try {
+      const res = await api.get<MonthlyBudgetResponse>(`/api/budget?month=${month}`);
+      setData(res);
+    } finally {
+      setLoading(false);
+    }
+  }, [month]);
+
+  useEffect(() => {
+    loadBudget();
+  }, [loadBudget, refreshKey]);
+
+  const selectedGroup = selected ? data?.groups.find((g) => g.id === selected.groupId) ?? null : null;
+  const selectedCategory =
+    selected?.type === 'category'
+      ? selectedGroup?.categories.find((c) => c.id === selected.categoryId) ?? null
+      : null;
+
+  // Keep inspector notes/target drafts synced when selection changes
+  useEffect(() => {
+    if (selectedCategory) {
+      setNotesDraft(selectedCategory.notes || '');
+      setTargetDraft(centsToInputString(selectedCategory.target_amount));
+    } else if (selectedGroup) {
+      setNotesDraft(selectedGroup.notes || '');
+      setTargetDraft(centsToInputString(selectedGroup.target_amount));
+    }
+  }, [
+    selectedCategory?.id,
+    selectedCategory?.notes,
+    selectedCategory?.target_amount,
+    selectedGroup?.id,
+    selectedGroup?.notes,
+    selectedGroup?.target_amount,
+  ]);
+
+  // Load recent transactions for the selected category in the inspector
+  useEffect(() => {
+    if (!selected || selected.type !== 'category') {
+      setInspectorTx([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingInspectorTx(true);
+    api
+      .get<{ transactions: Transaction[] }>(
+        `/api/transactions?category_id=${selected.categoryId}&month=${month}&limit=8`
+      )
+      .then((res) => {
+        if (!cancelled) setInspectorTx(res.transactions);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingInspectorTx(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected, month, refreshKey]);
+
+  // All budgetable targets for Move Money
+  const budgetTargetOptions = useMemo<BudgetTargetOption[]>(() => {
+    if (!data) return [];
+    const list: BudgetTargetOption[] = [
+      {
+        key: 'rta',
+        targetType: 'rta',
+        targetId: 0,
+        label: 'Ready to Assign',
+        budgeted: data.income.budgeted,
+        available: data.summary.left_to_budget,
+      },
+    ];
+    for (const g of data.groups) {
+      if (g.budget_mode === 'group') {
+        list.push({
+          key: `group:${g.id}`,
+          targetType: 'group',
+          targetId: g.id,
+          label: `${g.name} (Group)`,
+          budgeted: g.budgeted,
+          available: g.available,
+        });
+      } else {
+        for (const c of g.categories) {
+          list.push({
+            key: `category:${c.id}`,
+            targetType: 'category',
+            targetId: c.id,
+            label: c.name,
+            groupName: g.name,
+            budgeted: c.budgeted,
+            available: c.available,
+          });
+        }
+      }
+    }
+    return list;
+  }, [data]);
+
+  const overspentItems = useMemo(() => {
+    if (!data) return [];
+    const items: Array<{ key: string; name: string; available: number; select: SelectedTarget }> = [];
+    for (const g of data.groups) {
+      if (g.budget_mode === 'group') {
+        if (g.available < 0) {
+          items.push({ key: `group:${g.id}`, name: g.name, available: g.available, select: { type: 'group', groupId: g.id } });
+        }
+      } else {
+        for (const c of g.categories) {
+          if (c.available < 0) {
+            items.push({
+              key: `category:${c.id}`,
+              name: c.name,
+              available: c.available,
+              select: { type: 'category', groupId: g.id, categoryId: c.id },
+            });
+          }
+        }
+      }
+    }
+    return items;
+  }, [data]);
+
+  const underfundedCount = useMemo(() => {
+    if (!data) return 0;
+    let count = 0;
+    for (const g of data.groups) {
+      if (g.budget_mode === 'group') {
+        if (g.underfunded > 0) count++;
+      } else {
+        for (const c of g.categories) {
+          if (c.underfunded > 0) count++;
+        }
+      }
+    }
+    return count;
+  }, [data]);
+
+  const displayedGroups = useMemo(() => {
+    if (!data) return [];
+    if (filterMode === 'all') return data.groups;
+    return data.groups
+      .map((g) => {
+        if (filterMode === 'overspent') {
+          if (g.budget_mode === 'group') return g.available < 0 ? g : null;
+          const badCats = g.categories.filter((c) => c.available < 0);
+          return badCats.length > 0 ? { ...g, categories: badCats } : null;
+        }
+        if (filterMode === 'underfunded') {
+          if (g.budget_mode === 'group') return g.underfunded > 0 ? g : null;
+          const underCats = g.categories.filter((c) => c.underfunded > 0);
+          return underCats.length > 0 ? { ...g, categories: underCats } : null;
+        }
+        return g;
+      })
+      .filter((g): g is BudgetGroupItem => g !== null);
+  }, [data, filterMode]);
+
+  // Ordered visible editable Assigned cells for Enter/Tab/Arrow keyboard navigation
+  const editableKeys = useMemo(() => {
+    const keys: string[] = [];
+    for (const g of displayedGroups) {
+      if (g.budget_mode === 'group') {
+        keys.push(`group:${g.id}`);
+      } else if (!(collapsed[g.id] ?? false)) {
+        for (const c of g.categories) {
+          keys.push(`category:${c.id}`);
+        }
+      }
+    }
+    return keys;
+  }, [displayedGroups, collapsed]);
+
+  const selectByEditKey = useCallback(
+    (key: string) => {
+      if (!data) return;
+      if (key.startsWith('group:')) {
+        const gid = Number(key.slice(6));
+        setSelected({ type: 'group', groupId: gid });
+      } else if (key.startsWith('category:')) {
+        const cid = Number(key.slice(9));
+        for (const g of data.groups) {
+          if (g.categories.some((c) => c.id === cid)) {
+            setSelected({ type: 'category', groupId: g.id, categoryId: cid });
+            break;
+          }
+        }
+      }
+    },
+    [data]
+  );
+
+  const navigateEditCell = (currentKey: string, delta: 1 | -1) => {
+    const idx = editableKeys.indexOf(currentKey);
+    if (idx === -1) {
+      setActiveEditKey(null);
+      return;
+    }
+    const nextIdx = idx + delta;
+    if (nextIdx >= 0 && nextIdx < editableKeys.length) {
+      const nextKey = editableKeys[nextIdx];
+      setActiveEditKey(nextKey);
+      selectByEditKey(nextKey);
+    } else {
+      setActiveEditKey(null);
+    }
+  };
+
+  const handleSaveIncomeBudget = async (cents: number) => {
+    const prev = data?.income.budgeted ?? 0;
+    await api.put('/api/budget/income', { month, budgeted: cents });
+    await loadBudget();
+    showToast(`Expected income updated to ${formatCurrency(cents)}`, async () => {
+      await api.put('/api/budget/income', { month, budgeted: prev });
+      await loadBudget();
+    });
+  };
+
+  const handleSaveAllocation = async (
+    targetType: 'group' | 'category',
+    targetId: number,
+    cents: number,
+    prevCents: number,
+    label?: string
+  ) => {
+    await api.put('/api/budget/allocation', {
+      month,
+      target_type: targetType,
+      target_id: targetId,
+      budgeted: cents,
+    });
+    await loadBudget();
+    if (prevCents !== cents) {
+      showToast(
+        `${label ? `${label}: ` : ''}Assigned ${formatCurrency(cents)}`,
+        async () => {
+          await api.put('/api/budget/allocation', {
+            month,
+            target_type: targetType,
+            target_id: targetId,
+            budgeted: prevCents,
+          });
+          await loadBudget();
+        }
+      );
+    }
+  };
+
+  const handleAutoAssignUnderfunded = async () => {
+    setAutoAssigning(true);
+    try {
+      const res = await api.post<{
+        ok: boolean;
+        updated_count: number;
+        previous: Array<{ target_type: 'category' | 'group'; target_id: number; budgeted: number }>;
+      }>('/api/budget/auto-assign-underfunded', { month });
+      await loadBudget();
+      if (res.updated_count > 0) {
+        showToast(`Funded ${res.updated_count} underfunded target${res.updated_count === 1 ? '' : 's'}`, async () => {
+          await Promise.all(
+            res.previous.map((p) =>
+              api.put('/api/budget/allocation', {
+                month,
+                target_type: p.target_type,
+                target_id: p.target_id,
+                budgeted: p.budgeted,
+              })
+            )
+          );
+          await loadBudget();
+        });
+      }
+    } finally {
+      setAutoAssigning(false);
+    }
+  };
+
+  const handleCopyPrevious = async () => {
+    setCopying(true);
+    try {
+      const res = await api.post<{ copied_allocations: number }>('/api/budget/copy-previous', { month });
+      await loadBudget();
+      showToast(`Copied ${res.copied_allocations} budget allocations from last month`);
+    } finally {
+      setCopying(false);
+    }
+  };
+
+  const handleToggleGroupMode = async (group: BudgetGroupItem) => {
+    const nextMode = group.budget_mode === 'group' ? 'category' : 'group';
+    await api.patch(`/api/category-groups/${group.id}`, { budget_mode: nextMode });
+    await loadBudget();
+    onDataChanged();
+  };
+
+  // Inspector target/rollover/notes inline saves
+  const saveInspectorMeta = async (patch: { target_amount?: number; rollover?: boolean; notes?: string }) => {
+    if (selectedCategory) {
+      await api.patch(`/api/categories/${selectedCategory.id}`, patch);
+    } else if (selectedGroup) {
+      await api.patch(`/api/category-groups/${selectedGroup.id}`, patch);
+    } else {
+      return;
+    }
+    await loadBudget();
+    onDataChanged();
+  };
+
+  // Drag & Drop handlers
+  const handleDropOnGroup = async (targetGroupId: number) => {
+    setDragOverKey(null);
+    if (!dragItem || !data) return;
+
+    if (dragItem.kind === 'group' && dragItem.id !== targetGroupId) {
+      const ids = data.groups.map((g) => g.id);
+      const fromIdx = ids.indexOf(dragItem.id);
+      const toIdx = ids.indexOf(targetGroupId);
+      if (fromIdx === -1 || toIdx === -1) return;
+      ids.splice(fromIdx, 1);
+      ids.splice(toIdx, 0, dragItem.id);
+      await api.post('/api/category-groups/reorder', { ordered_ids: ids });
+      await loadBudget();
+      onDataChanged();
+    } else if (dragItem.kind === 'category' && dragItem.groupId !== targetGroupId) {
+      // Move category to top of target group
+      const targetGroup = data.groups.find((g) => g.id === targetGroupId);
+      if (!targetGroup) return;
+      const ordered = [dragItem.id, ...targetGroup.categories.map((c) => c.id).filter((id) => id !== dragItem.id)];
+      await api.post('/api/categories/reorder', { group_id: targetGroupId, ordered_ids: ordered });
+      await loadBudget();
+      onDataChanged();
+    }
+    setDragItem(null);
+  };
+
+  const handleDropOnCategory = async (targetGroupId: number, targetCatId: number) => {
+    setDragOverKey(null);
+    if (!dragItem || dragItem.kind !== 'category' || !data) return;
+    if (dragItem.id === targetCatId) return;
+
+    const targetGroup = data.groups.find((g) => g.id === targetGroupId);
+    if (!targetGroup) return;
+
+    const ids = targetGroup.categories.map((c) => c.id).filter((id) => id !== dragItem.id);
+    const toIdx = ids.indexOf(targetCatId);
+    if (toIdx === -1) {
+      ids.push(dragItem.id);
+    } else {
+      ids.splice(toIdx, 0, dragItem.id);
+    }
+
+    await api.post('/api/categories/reorder', { group_id: targetGroupId, ordered_ids: ids });
+    setDragItem(null);
+    await loadBudget();
+    onDataChanged();
+  };
+
+  const openMoveMoney = (clickedKey: string, availableCents: number) => {
+    if (availableCents < 0) {
+      const defaultSource =
+        budgetTargetOptions.find((o) => o.key === 'rta' && o.available > 0)?.key ||
+        budgetTargetOptions.find((o) => o.key !== clickedKey && o.available > 0)?.key ||
+        'rta';
+      setMoveModal({
+        opened: true,
+        fromKey: defaultSource,
+        toKey: clickedKey,
+        amountStr: centsToInputString(Math.abs(availableCents)),
+        saving: false,
+        error: '',
+      });
+    } else {
+      const defaultDest =
+        overspentItems.find((o) => o.key !== clickedKey)?.key ||
+        budgetTargetOptions.find((o) => o.key !== clickedKey && o.key !== 'rta')?.key ||
+        'rta';
+      setMoveModal({
+        opened: true,
+        fromKey: clickedKey,
+        toKey: defaultDest,
+        amountStr: availableCents > 0 ? centsToInputString(availableCents) : '',
+        saving: false,
+        error: '',
+      });
+    }
+  };
+
+  const executeMoveMoney = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amountCents = Math.abs(evaluateCurrencyExpression(moveModal.amountStr));
+    if (amountCents <= 0) {
+      setMoveModal((m) => ({ ...m, error: 'Enter an amount greater than $0.00' }));
+      return;
+    }
+    if (!moveModal.fromKey || !moveModal.toKey || moveModal.fromKey === moveModal.toKey) {
+      setMoveModal((m) => ({ ...m, error: 'Choose two different categories' }));
+      return;
+    }
+
+    const fromOpt = budgetTargetOptions.find((o) => o.key === moveModal.fromKey);
+    const toOpt = budgetTargetOptions.find((o) => o.key === moveModal.toKey);
+    if (!fromOpt || !toOpt) return;
+
+    setMoveModal((m) => ({ ...m, saving: true, error: '' }));
+    try {
+      const requests: Array<Promise<unknown>> = [];
+      if (fromOpt.targetType !== 'rta') {
+        requests.push(
+          api.put('/api/budget/allocation', {
+            month,
+            target_type: fromOpt.targetType,
+            target_id: fromOpt.targetId,
+            budgeted: Math.max(0, fromOpt.budgeted - amountCents),
+          })
+        );
+      }
+      if (toOpt.targetType !== 'rta') {
+        requests.push(
+          api.put('/api/budget/allocation', {
+            month,
+            target_type: toOpt.targetType,
+            target_id: toOpt.targetId,
+            budgeted: Math.max(0, toOpt.budgeted + amountCents),
+          })
+        );
+      }
+      await Promise.all(requests);
+      setMoveModal((m) => ({ ...m, opened: false, saving: false }));
+      await loadBudget();
+
+      showToast(`Moved ${formatCurrency(amountCents)} → ${toOpt.label}`, async () => {
+        const undoReqs: Array<Promise<unknown>> = [];
+        if (fromOpt.targetType !== 'rta') {
+          undoReqs.push(
+            api.put('/api/budget/allocation', {
+              month,
+              target_type: fromOpt.targetType,
+              target_id: fromOpt.targetId,
+              budgeted: fromOpt.budgeted,
+            })
+          );
+        }
+        if (toOpt.targetType !== 'rta') {
+          undoReqs.push(
+            api.put('/api/budget/allocation', {
+              month,
+              target_type: toOpt.targetType,
+              target_id: toOpt.targetId,
+              budgeted: toOpt.budgeted,
+            })
+          );
+        }
+        await Promise.all(undoReqs);
+        await loadBudget();
+      });
+    } catch (err) {
+      setMoveModal((m) => ({
+        ...m,
+        saving: false,
+        error: err instanceof Error ? err.message : 'Failed to move money',
+      }));
+    }
+  };
+
+  const openGroupModal = (group: BudgetGroupItem | null) => {
+    setGroupName(group?.name || '');
+    setGroupMode(group?.budget_mode || 'category');
+    setGroupTargetStr(group ? centsToInputString(group.target_amount) : '');
+    setGroupRollover(group ? group.rollover === 1 : false);
+    setGroupNotes(group?.notes || '');
+    setGroupModal({ opened: true, group });
+  };
+
+  const saveGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!groupName.trim()) return;
+    const payload = {
+      name: groupName.trim(),
+      budget_mode: groupMode,
+      target_amount: Math.max(0, evaluateCurrencyExpression(groupTargetStr)),
+      rollover: groupRollover,
+      notes: groupNotes,
+    };
+    if (groupModal.group) {
+      await api.patch(`/api/category-groups/${groupModal.group.id}`, payload);
+    } else {
+      await api.post('/api/category-groups', payload);
+    }
+    setGroupModal({ opened: false, group: null });
+    await loadBudget();
+    onDataChanged();
+  };
+
+  const deleteGroup = async () => {
+    if (!groupModal.group) return;
+    if (!window.confirm(`Delete group "${groupModal.group.name}" and its categories?`)) return;
+    await api.del(`/api/category-groups/${groupModal.group.id}`);
+    setGroupModal({ opened: false, group: null });
+    setSelected(null);
+    setMobileDetailOpen(false);
+    await loadBudget();
+    onDataChanged();
+  };
+
+  const openCatModal = (groupId: number, category: BudgetCategoryItem | null) => {
+    setCatName(category?.name || '');
+    setCatTargetStr(category ? centsToInputString(category.target_amount) : '');
+    setCatRollover(category ? category.rollover === 1 : false);
+    setCatNotes(category?.notes || '');
+    setCatModal({ opened: true, groupId, category });
+  };
+
+  const saveCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!catName.trim()) return;
+    const payload = {
+      name: catName.trim(),
+      target_amount: Math.max(0, evaluateCurrencyExpression(catTargetStr)),
+      rollover: catRollover,
+      notes: catNotes,
+    };
+    if (catModal.category) {
+      await api.patch(`/api/categories/${catModal.category.id}`, payload);
+    } else {
+      await api.post('/api/categories', { group_id: catModal.groupId, ...payload });
+    }
+    setCatModal({ opened: false, groupId: 0, category: null });
+    await loadBudget();
+    onDataChanged();
+  };
+
+  const deleteCategory = async () => {
+    if (!catModal.category) return;
+    if (!window.confirm(`Delete category "${catModal.category.name}"?`)) return;
+    await api.del(`/api/categories/${catModal.category.id}`);
+    setCatModal({ opened: false, groupId: 0, category: null });
+    setSelected(null);
+    setMobileDetailOpen(false);
+    await loadBudget();
+    onDataChanged();
+  };
+
+  const handleSelectRow = (target: SelectedTarget) => {
+    setSelected(target);
+    // Open slide-up mobile detail sheet on screens smaller than xl (where sidebar inspector is hidden)
+    if (window.innerWidth < 1280) {
+      setMobileDetailOpen(true);
+    }
+  };
+
+  const allCollapsed = (data?.groups.length ?? 0) > 0 && data!.groups.every((g) => collapsed[g.id]);
+  const toggleAllCollapsed = () => {
+    if (!data) return;
+    const next: Record<number, boolean> = {};
+    const target = !allCollapsed;
+    for (const g of data.groups) next[g.id] = target;
+    setCollapsed(next);
+  };
+
+  const leftToBudget = data?.summary.left_to_budget ?? 0;
+  const totalUnderfunded = data?.summary.total_underfunded ?? 0;
+  const isCurrentMonth = month === getCurrentMonth();
+
+  // Shared Inspector Detail Content (used in both Desktop Right Panel and Mobile Bottom Sheet!)
+  const renderSelectedDetailContent = () => {
+    if (selectedCategory && selectedGroup) {
+      const isCatBudgeted = selectedGroup.budget_mode === 'category';
+      return (
+        <div className="space-y-4">
+          {/* Balance Breakdown Card */}
+          <div className="rounded-xl bg-white dark:bg-[#181D2B] border border-slate-200/90 dark:border-slate-800 p-4 space-y-3">
+            {isCatBudgeted ? (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-500">Available</span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-sm font-bold tabular-nums ${getAvailablePillClass(
+                      selectedCategory.available,
+                      selectedCategory.budgeted,
+                      selectedCategory.activity,
+                      selectedCategory.underfunded
+                    )}`}
+                  >
+                    {formatCurrency(selectedCategory.available)}
+                  </span>
+                </div>
+                <YnabProgressBar
+                  budgeted={selectedCategory.budgeted}
+                  activity={selectedCategory.activity}
+                  available={selectedCategory.available}
+                  targetAmount={selectedCategory.target_amount}
+                  underfunded={selectedCategory.underfunded}
+                />
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5 text-xs">
+                  {selectedCategory.rollover === 1 && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-500 flex items-center gap-1">
+                        <RefreshCw className="w-3 h-3 text-[#3B5EDA]" /> Carryover
+                      </span>
+                      <span className="font-semibold tabular-nums">
+                        {formatCurrency(selectedCategory.carryover)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Assigned in {formatMonthLabel(month)}</span>
+                    <span className="font-semibold tabular-nums">
+                      {formatCurrency(selectedCategory.budgeted)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Activity</span>
+                    <span className="font-semibold tabular-nums">
+                      {formatCurrency(selectedCategory.activity)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pt-2 flex flex-col gap-2">
+                  {selectedCategory.underfunded > 0 && (
+                    <button
+                      onClick={() =>
+                        handleSaveAllocation(
+                          'category',
+                          selectedCategory.id,
+                          selectedCategory.target_amount,
+                          selectedCategory.budgeted,
+                          selectedCategory.name
+                        )
+                      }
+                      className="w-full py-2 px-3 rounded-lg bg-[#FEF0C7] dark:bg-amber-500/20 hover:brightness-95 text-[#9A5B04] dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Target className="w-3.5 h-3.5" />
+                      Fund Target (+{formatCurrency(selectedCategory.underfunded)})
+                    </button>
+                  )}
+
+                  <button
+                    onClick={() => {
+                      setMobileDetailOpen(false);
+                      openMoveMoney(`category:${selectedCategory.id}`, selectedCategory.available);
+                    }}
+                    className="w-full py-2 px-3 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                  >
+                    <ArrowRightLeft className="w-3.5 h-3.5" />
+                    {selectedCategory.available < 0 ? 'Cover Overspending' : 'Move Money'}
+                  </button>
+
+                  {selectedCategory.activity < 0 &&
+                    selectedCategory.budgeted !== Math.abs(selectedCategory.activity) && (
+                      <button
+                        onClick={() =>
+                          handleSaveAllocation(
+                            'category',
+                            selectedCategory.id,
+                            Math.abs(selectedCategory.activity),
+                            selectedCategory.budgeted,
+                            selectedCategory.name
+                          )
+                        }
+                        className="w-full py-1.5 px-3 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition cursor-pointer"
+                      >
+                        Match Activity ({formatCurrency(Math.abs(selectedCategory.activity))})
+                      </button>
+                    )}
+                </div>
+              </>
+            ) : (
+              <div className="space-y-2 text-xs">
+                <div className="text-slate-500">
+                  Tracked under the{' '}
+                  <strong className="text-slate-800 dark:text-slate-200">{selectedGroup.name}</strong> group
+                  budget pool.
+                </div>
+                <div className="flex justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <span className="text-slate-500">Spent this month</span>
+                  <span className="font-bold tabular-nums">{formatCurrency(selectedCategory.activity)}</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Monthly Target & Sinking-Fund Rollover Card */}
+          {isCatBudgeted && (
+            <div className="rounded-xl bg-white dark:bg-[#181D2B] border border-slate-200/90 dark:border-slate-800 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                  <Target className="w-3.5 h-3.5 text-[#3B5EDA]" />
+                  Monthly Target
+                </span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="0.00"
+                  value={targetDraft}
+                  onChange={(e) => setTargetDraft(e.target.value)}
+                  onBlur={() => {
+                    const cents = Math.max(0, evaluateCurrencyExpression(targetDraft));
+                    if (cents !== selectedCategory.target_amount) {
+                      saveInspectorMeta({ target_amount: cents });
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                  }}
+                  className="w-24 px-2 py-1 rounded-md bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-right font-semibold tabular-nums outline-none focus:border-[#3B5EDA]"
+                />
+              </div>
+
+              <label className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 cursor-pointer">
+                <div>
+                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1">
+                    <RefreshCw className="w-3 h-3 text-[#3B5EDA]" />
+                    Sinking Fund Rollover
+                  </div>
+                  <div className="text-[11px] text-slate-400">Carry unspent balance to next month</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={selectedCategory.rollover === 1}
+                  onChange={(e) => saveInspectorMeta({ rollover: e.target.checked })}
+                  className="h-4 w-4 accent-[#3B5EDA] rounded cursor-pointer"
+                />
+              </label>
+            </div>
+          )}
+
+          {/* Notes Card */}
+          <div className="rounded-xl bg-white dark:bg-[#181D2B] border border-slate-200/90 dark:border-slate-800 p-3.5 space-y-1.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+              <StickyNote className="w-3 h-3" /> Notes
+            </div>
+            <textarea
+              rows={2}
+              placeholder="Due date, autopay account, reminders..."
+              value={notesDraft}
+              onChange={(e) => setNotesDraft(e.target.value)}
+              onBlur={() => {
+                if (notesDraft !== selectedCategory.notes) {
+                  saveInspectorMeta({ notes: notesDraft });
+                }
+              }}
+              className="w-full text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-2 outline-none focus:border-[#3B5EDA] resize-none"
+            />
+          </div>
+
+          {/* Recent Activity */}
+          <div className="rounded-xl bg-white dark:bg-[#181D2B] border border-slate-200/90 dark:border-slate-800 overflow-hidden">
+            <div className="px-3.5 py-2.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                Activity This Month
+              </span>
+              <button
+                onClick={() => {
+                  setMobileDetailOpen(false);
+                  onFilterCategory(selectedCategory.id);
+                }}
+                className="text-[11px] font-semibold text-[#3B5EDA] dark:text-[#7A94FF] flex items-center gap-0.5 hover:underline cursor-pointer"
+              >
+                All <ExternalLink className="w-3 h-3" />
+              </button>
+            </div>
+            {loadingInspectorTx ? (
+              <div className="p-4 text-center text-xs text-slate-400">Loading...</div>
+            ) : inspectorTx.length === 0 ? (
+              <div className="p-4 text-center text-xs text-slate-400">No transactions this month.</div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {inspectorTx.map((tx) => (
+                  <div key={tx.id} className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-medium truncate">{tx.payee || 'Untitled'}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {formatDateShort(tx.date)} · {tx.account_name}
+                      </div>
+                    </div>
+                    <span className="font-semibold tabular-nums shrink-0">{formatCurrency(tx.amount)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    if (selectedGroup) {
+      return (
+        <div className="space-y-4">
+          <div className="rounded-xl bg-white dark:bg-[#181D2B] border border-slate-200/90 dark:border-slate-800 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-500">Group Available</span>
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-sm font-bold tabular-nums ${getAvailablePillClass(
+                  selectedGroup.available,
+                  selectedGroup.budgeted,
+                  selectedGroup.activity,
+                  selectedGroup.underfunded
+                )}`}
+              >
+                {formatCurrency(selectedGroup.available)}
+              </span>
+            </div>
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5 text-xs">
+              {selectedGroup.budget_mode === 'group' && selectedGroup.rollover === 1 && (
+                <div className="flex justify-between">
+                  <span className="text-slate-500 flex items-center gap-1">
+                    <RefreshCw className="w-3 h-3 text-[#3B5EDA]" /> Carryover
+                  </span>
+                  <span className="font-semibold tabular-nums">{formatCurrency(selectedGroup.carryover)}</span>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <span className="text-slate-500">Total Assigned</span>
+                <span className="font-semibold tabular-nums">{formatCurrency(selectedGroup.budgeted)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Total Activity</span>
+                <span className="font-semibold tabular-nums">{formatCurrency(selectedGroup.activity)}</span>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Budget Mode</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  onClick={() => {
+                    if (selectedGroup.budget_mode !== 'category') handleToggleGroupMode(selectedGroup);
+                  }}
+                  className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    selectedGroup.budget_mode === 'category'
+                      ? 'bg-[#3B5EDA] text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  By Category
+                </button>
+                <button
+                  onClick={() => {
+                    if (selectedGroup.budget_mode !== 'group') handleToggleGroupMode(selectedGroup);
+                  }}
+                  className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    selectedGroup.budget_mode === 'group'
+                      ? 'bg-[#3B5EDA] text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  By Group
+                </button>
+              </div>
+              {selectedGroup.budget_mode === 'group' && (
+                <>
+                  {selectedGroup.underfunded > 0 && (
+                    <button
+                      onClick={() =>
+                        handleSaveAllocation(
+                          'group',
+                          selectedGroup.id,
+                          selectedGroup.target_amount,
+                          selectedGroup.budgeted,
+                          selectedGroup.name
+                        )
+                      }
+                      className="w-full py-2 px-3 rounded-lg bg-[#FEF0C7] dark:bg-amber-500/20 text-[#9A5B04] dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Target className="w-3.5 h-3.5" />
+                      Fund Target (+{formatCurrency(selectedGroup.underfunded)})
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      setMobileDetailOpen(false);
+                      openMoveMoney(`group:${selectedGroup.id}`, selectedGroup.available);
+                    }}
+                    className="w-full py-2 px-3 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                  >
+                    <ArrowRightLeft className="w-3.5 h-3.5" />
+                    Move Money
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {selectedGroup.budget_mode === 'group' && (
+            <div className="rounded-xl bg-white dark:bg-[#181D2B] border border-slate-200/90 dark:border-slate-800 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                  <Target className="w-3.5 h-3.5 text-[#3B5EDA]" />
+                  Group Target
+                </span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="0.00"
+                  value={targetDraft}
+                  onChange={(e) => setTargetDraft(e.target.value)}
+                  onBlur={() => {
+                    const cents = Math.max(0, evaluateCurrencyExpression(targetDraft));
+                    if (cents !== selectedGroup.target_amount) {
+                      saveInspectorMeta({ target_amount: cents });
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                  }}
+                  className="w-24 px-2 py-1 rounded-md bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-right font-semibold tabular-nums outline-none focus:border-[#3B5EDA]"
+                />
+              </div>
+
+              <label className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 cursor-pointer">
+                <div>
+                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1">
+                    <RefreshCw className="w-3 h-3 text-[#3B5EDA]" />
+                    Sinking Fund Rollover
+                  </div>
+                  <div className="text-[11px] text-slate-400">Carry unspent pool to next month</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={selectedGroup.rollover === 1}
+                  onChange={(e) => saveInspectorMeta({ rollover: e.target.checked })}
+                  className="h-4 w-4 accent-[#3B5EDA] rounded cursor-pointer"
+                />
+              </label>
+            </div>
+          )}
+
+          <div className="rounded-xl bg-white dark:bg-[#181D2B] border border-slate-200/90 dark:border-slate-800 p-3.5 space-y-1.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+              <StickyNote className="w-3 h-3" /> Notes
+            </div>
+            <textarea
+              rows={2}
+              placeholder="Group notes..."
+              value={notesDraft}
+              onChange={(e) => setNotesDraft(e.target.value)}
+              onBlur={() => {
+                if (notesDraft !== selectedGroup.notes) {
+                  saveInspectorMeta({ notes: notesDraft });
+                }
+              }}
+              className="w-full text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-2 outline-none focus:border-[#3B5EDA] resize-none"
+            />
+          </div>
+        </div>
+      );
+    }
+
+    return null;
+  };
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      {/* YNAB Sticky Top Budget Header */}
+      <header className="shrink-0 bg-white dark:bg-[#0F1219] border-b border-slate-200 dark:border-slate-800 px-4 md:px-6 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Month Switcher */}
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => setMonth((m) => shiftMonth(m, -1))}
+              className="h-8 w-8 rounded-full border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition cursor-pointer"
+              aria-label="Previous month"
+            >
+              <ChevronLeft className="w-4 h-4 text-[#3B5EDA] dark:text-[#7A94FF]" />
+            </button>
+            <h1 className="text-lg md:text-xl font-bold tracking-tight min-w-[152px] text-center">
+              {formatMonthLabel(month)}
+            </h1>
+            <button
+              onClick={() => setMonth((m) => shiftMonth(m, 1))}
+              className="h-8 w-8 rounded-full border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition cursor-pointer"
+              aria-label="Next month"
+            >
+              <ChevronRight className="w-4 h-4 text-[#3B5EDA] dark:text-[#7A94FF]" />
+            </button>
+            {!isCurrentMonth && (
+              <button
+                onClick={() => setMonth(getCurrentMonth())}
+                className="ml-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-[#3B5EDA] dark:text-[#7A94FF] hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer"
+              >
+                Today
+              </button>
+            )}
+          </div>
+
+          {/* Iconic YNAB Ready-to-Assign Hero Banner */}
+          {data && (
+            <div
+              className={`flex items-center gap-3.5 px-4 py-2 rounded-xl border transition ${
+                leftToBudget > 0
+                  ? 'bg-[#D7F5E3] border-[#9DE2B8] text-[#0E5E2F] dark:bg-emerald-500/15 dark:border-emerald-500/35 dark:text-emerald-300'
+                  : leftToBudget < 0
+                    ? 'bg-[#FDE2E2] border-[#F8B4B4] text-[#A61B1B] dark:bg-red-500/20 dark:border-red-500/40 dark:text-red-300'
+                    : 'bg-slate-100 border-slate-200 text-slate-700 dark:bg-slate-800/80 dark:border-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <div>
+                <div className="text-xl md:text-2xl font-extrabold tabular-nums leading-none">
+                  {formatCurrency(leftToBudget)}
+                </div>
+                <div className="text-[11px] font-semibold opacity-80 mt-0.5">
+                  {leftToBudget > 0
+                    ? 'Ready to Assign'
+                    : leftToBudget < 0
+                      ? 'Overbudgeted'
+                      : 'All Money Assigned'}
+                </div>
+              </div>
+              <button
+                onClick={() => openMoveMoney('rta', leftToBudget)}
+                className="px-2.5 py-1.5 rounded-lg bg-white/80 dark:bg-black/25 hover:bg-white dark:hover:bg-black/40 text-xs font-bold shadow-2xs transition cursor-pointer"
+              >
+                Assign
+              </button>
+            </div>
+          )}
+
+          {/* Expected Income Pill */}
+          {data && (
+            <div className="flex items-center gap-3 text-xs">
+              <div className="px-3 py-1.5 rounded-lg bg-[#F7F8FA] dark:bg-[#161B26] border border-slate-200/80 dark:border-slate-800 flex items-center gap-2">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Expected Income
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Actual:{' '}
+                    <span className="font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                      {formatCurrency(data.income.actual)}
+                    </span>
+                  </div>
+                </div>
+                <BudgetAmountCell value={data.income.budgeted} onSave={handleSaveIncomeBudget} />
+              </div>
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* Main 2-Column YNAB Workspace */}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        {/* Left/Center: Unified Dense Budget Table */}
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+          {/* Sub-toolbar */}
+          <div className="shrink-0 bg-[#F7F8FA] dark:bg-[#131722] border-b border-slate-200 dark:border-slate-800 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                onClick={toggleAllCollapsed}
+                className="px-2 py-1 rounded-md hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium flex items-center gap-1 cursor-pointer"
+                title={allCollapsed ? 'Expand all groups' : 'Collapse all groups'}
+              >
+                {allCollapsed ? (
+                  <ChevronsUpDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronsDownUp className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden sm:inline">{allCollapsed ? 'Expand' : 'Collapse'}</span>
+              </button>
+
+              <button
+                onClick={() => openGroupModal(null)}
+                className="px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-[#3B5EDA] text-[#3B5EDA] dark:text-[#7A94FF] font-semibold flex items-center gap-1 transition cursor-pointer"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                Category Group
+              </button>
+
+              {totalUnderfunded > 0 && (
+                <button
+                  onClick={handleAutoAssignUnderfunded}
+                  disabled={autoAssigning}
+                  className="xl:hidden px-2.5 py-1 rounded-md bg-[#FEF0C7] dark:bg-amber-500/20 text-[#9A5B04] dark:text-amber-300 font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Fund {formatCurrency(totalUnderfunded)}
+                </button>
+              )}
+
+              <button
+                onClick={handleCopyPrevious}
+                disabled={copying}
+                className="xl:hidden px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1 transition cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5 text-[#3B5EDA]" />
+                {copying ? 'Copying...' : 'Copy Last'}
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => setFilterMode('all')}
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                  filterMode === 'all'
+                    ? 'bg-[#1E2952] text-white dark:bg-[#4E60FF]'
+                    : 'text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                }`}
+              >
+                All
+              </button>
+              <button
+                onClick={() => setFilterMode('underfunded')}
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer flex items-center gap-1 ${
+                  filterMode === 'underfunded'
+                    ? 'bg-amber-500 text-white'
+                    : underfundedCount > 0
+                      ? 'bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/20 dark:text-amber-300'
+                      : 'text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                }`}
+              >
+                Underfunded
+                {underfundedCount > 0 && <span className="font-bold">({underfundedCount})</span>}
+              </button>
+              <button
+                onClick={() => setFilterMode('overspent')}
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer flex items-center gap-1 ${
+                  filterMode === 'overspent'
+                    ? 'bg-[#E11D48] text-white'
+                    : overspentItems.length > 0
+                      ? 'bg-[#FDE2E2] text-[#B91C1C] dark:bg-red-500/20 dark:text-red-300'
+                      : 'text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                }`}
+              >
+                Overspent
+                {overspentItems.length > 0 && <span className="font-bold">({overspentItems.length})</span>}
+              </button>
+            </div>
+          </div>
+
+          {/* Uncategorized Warning Strip */}
+          {data && data.uncategorized.count > 0 && (
+            <button
+              onClick={onOpenAllActivity}
+              className="shrink-0 w-full px-4 py-2 bg-[#FEF3C7] dark:bg-amber-500/15 border-b border-amber-300/80 dark:border-amber-500/30 text-amber-900 dark:text-amber-300 text-xs font-medium flex items-center justify-between hover:bg-[#FDE68A]/80 transition cursor-pointer text-left"
+            >
+              <span className="flex items-center gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  <strong>{data.uncategorized.count}</strong> uncategorized transaction
+                  {data.uncategorized.count === 1 ? '' : 's'} ({formatCurrency(data.uncategorized.amount)}) in{' '}
+                  {formatMonthLabel(month)}
+                </span>
+              </span>
+              <span className="font-bold underline shrink-0 ml-2">Review →</span>
+            </button>
+          )}
+
+          {/* Column Headers */}
+          <div className="shrink-0 grid grid-cols-[minmax(0,1fr)_96px_96px] sm:grid-cols-[minmax(0,1fr)_120px_112px_124px] items-center px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-white dark:bg-[#0F1219] border-b border-slate-200 dark:border-slate-800 select-none">
+            <span>Category</span>
+            <span className="text-right pr-2">Assigned</span>
+            <span className="text-right hidden sm:block pr-2">Activity</span>
+            <span className="text-right">Available</span>
+          </div>
+
+          {/* Scrollable Table Rows */}
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/70">
+            {loading && !data ? (
+              <div className="py-16 text-center text-sm text-slate-400">Loading budget...</div>
+            ) : displayedGroups.length === 0 ? (
+              <div className="py-16 text-center text-sm text-slate-400">
+                {filterMode === 'overspent'
+                  ? 'Nice! No overspent categories this month.'
+                  : filterMode === 'underfunded'
+                    ? 'All targets are fully funded this month.'
+                    : 'No category groups yet. Click "Category Group" above to create one.'}
+              </div>
+            ) : (
+              displayedGroups.map((group) => {
+                const isCollapsed = collapsed[group.id] ?? false;
+                const isGroupMode = group.budget_mode === 'group';
+                const isGroupSelected = selected?.type === 'group' && selected.groupId === group.id;
+                const groupEditKey = `group:${group.id}`;
+                const isDragOverGroup = dragOverKey === groupEditKey;
+
+                return (
+                  <div key={group.id}>
+                    {/* Category Group Row */}
+                    <div
+                      draggable
+                      onDragStart={() => setDragItem({ kind: 'group', id: group.id })}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragOverKey(groupEditKey);
+                      }}
+                      onDragLeave={() => setDragOverKey((k) => (k === groupEditKey ? null : k))}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        handleDropOnGroup(group.id);
+                      }}
+                      onDragEnd={() => {
+                        setDragItem(null);
+                        setDragOverKey(null);
+                      }}
+                      onClick={() => handleSelectRow({ type: 'group', groupId: group.id })}
+                      className={`group/row grid grid-cols-[minmax(0,1fr)_96px_96px] sm:grid-cols-[minmax(0,1fr)_120px_112px_124px] items-center px-4 py-2 border-b border-slate-200/80 dark:border-slate-800 transition cursor-pointer ${
+                        isDragOverGroup ? 'ring-2 ring-inset ring-[#3B5EDA]' : ''
+                      } ${
+                        isGroupSelected
+                          ? 'bg-[#E8EDFF] dark:bg-[#1D2545] border-l-[3px] border-l-[#3B5EDA] pl-[13px]'
+                          : 'bg-[#F4F6FA] dark:bg-[#161B26] hover:bg-[#EBEEF5] dark:hover:bg-[#1B2230]'
+                      }`}
+                    >
+                      <div className="min-w-0 pr-2">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <GripVertical className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 hidden md:block md:opacity-0 md:group-hover/row:opacity-100 cursor-grab shrink-0 -ml-2" />
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setCollapsed((c) => ({ ...c, [group.id]: !isCollapsed }));
+                            }}
+                            className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer shrink-0"
+                            aria-label="Toggle group"
+                          >
+                            {isCollapsed ? (
+                              <ChevronRightSmall className="w-4 h-4" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4" />
+                            )}
+                          </button>
+
+                          <span className="font-bold text-[13px] md:text-[14px] text-slate-800 dark:text-slate-100 truncate">
+                            {group.name}
+                          </span>
+
+                          {isGroupMode && group.rollover === 1 && (
+                            <span title="Sinking Fund (Rollover)" className="text-[#3B5EDA] dark:text-[#7A94FF] shrink-0">
+                              <RefreshCw className="w-3 h-3" />
+                            </span>
+                          )}
+
+                          {isGroupMode && group.target_amount > 0 && (
+                            <span
+                              title={`Monthly Target: ${formatCurrency(group.target_amount)}`}
+                              className={`hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                                group.underfunded > 0
+                                  ? 'bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/20 dark:text-amber-300'
+                                  : 'bg-[#D7F5E3] text-[#116A36] dark:bg-emerald-500/20 dark:text-emerald-300'
+                              }`}
+                            >
+                              <Target className="w-2.5 h-2.5" />
+                              {formatCurrency(group.target_amount)}
+                            </span>
+                          )}
+
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleGroupMode(group);
+                            }}
+                            title={
+                              isGroupMode
+                                ? 'Budgeting by Group — click to budget per category'
+                                : 'Budgeting by Category — click to pool budget at group level'
+                            }
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide shrink-0 transition cursor-pointer ${
+                              isGroupMode
+                                ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300'
+                                : 'bg-slate-200/70 dark:bg-slate-700/60 text-slate-500 dark:text-slate-300 opacity-75 hover:opacity-100'
+                            }`}
+                          >
+                            {isGroupMode ? <Layers className="w-2.5 h-2.5" /> : <ListTree className="w-2.5 h-2.5" />}
+                            <span className="hidden md:inline">{isGroupMode ? 'Group' : 'By Cat'}</span>
+                          </button>
+
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openCatModal(group.id, null);
+                            }}
+                            className="p-1 rounded text-slate-400 hover:text-[#3B5EDA] hover:bg-white/70 dark:hover:bg-slate-800 opacity-100 md:opacity-0 md:group-hover/row:opacity-100 transition cursor-pointer shrink-0"
+                            title="Add Category"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openGroupModal(group);
+                            }}
+                            className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-white/70 dark:hover:bg-slate-800 opacity-100 md:opacity-0 md:group-hover/row:opacity-100 transition cursor-pointer shrink-0"
+                            title="Edit Group"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                        </div>
+
+                        {isGroupMode && (
+                          <div className="pl-5 pr-2">
+                            <YnabProgressBar
+                              budgeted={group.budgeted}
+                              activity={group.activity}
+                              available={group.available}
+                              targetAmount={group.target_amount}
+                              underfunded={group.underfunded}
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Group Assigned */}
+                      <div className="text-right">
+                        {isGroupMode ? (
+                          <BudgetAmountCell
+                            value={group.budgeted}
+                            controlledEditing={activeEditKey === groupEditKey}
+                            onRequestEdit={() => {
+                              setSelected({ type: 'group', groupId: group.id });
+                              setActiveEditKey(groupEditKey);
+                            }}
+                            onEndEdit={() => setActiveEditKey((k) => (k === groupEditKey ? null : k))}
+                            onNavigate={(d) => navigateEditCell(groupEditKey, d)}
+                            onSave={(cents) =>
+                              handleSaveAllocation('group', group.id, cents, group.budgeted, group.name)
+                            }
+                          />
+                        ) : (
+                          <span className="text-[13px] font-bold tabular-nums text-slate-700 dark:text-slate-200 pr-2">
+                            {formatCurrency(group.budgeted)}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Group Activity */}
+                      <div className="text-right hidden sm:block pr-2 text-[13px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+                        {formatCurrency(group.activity)}
+                      </div>
+
+                      {/* Group Available */}
+                      <div className="text-right">
+                        {isGroupMode ? (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelected({ type: 'group', groupId: group.id });
+                              openMoveMoney(`group:${group.id}`, group.available);
+                            }}
+                            title="Click to move money"
+                            className={`inline-block px-2.5 py-0.5 rounded-full text-[12px] font-bold tabular-nums transition hover:brightness-95 cursor-pointer ${getAvailablePillClass(
+                              group.available,
+                              group.budgeted,
+                              group.activity,
+                              group.underfunded
+                            )}`}
+                          >
+                            {formatCurrency(group.available)}
+                          </button>
+                        ) : (
+                          <span className="text-[13px] font-bold tabular-nums text-slate-700 dark:text-slate-200 pr-1">
+                            {formatCurrency(group.available)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Child Category Rows */}
+                    {!isCollapsed && (
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                        {group.categories.length === 0 ? (
+                          <div className="px-9 py-2.5 text-xs text-slate-400 flex items-center justify-between">
+                            <span>No categories in this group yet.</span>
+                            <button
+                              onClick={() => openCatModal(group.id, null)}
+                              className="text-[#3B5EDA] dark:text-[#7A94FF] font-semibold cursor-pointer"
+                            >
+                              + Add Category
+                            </button>
+                          </div>
+                        ) : (
+                          group.categories.map((cat) => {
+                            const isCatSelected =
+                              selected?.type === 'category' && selected.categoryId === cat.id;
+                            const catEditKey = `category:${cat.id}`;
+                            const isDragOverCat = dragOverKey === catEditKey;
+
+                            return (
+                              <div
+                                key={cat.id}
+                                draggable
+                                onDragStart={(e) => {
+                                  e.stopPropagation();
+                                  setDragItem({ kind: 'category', id: cat.id, groupId: group.id });
+                                }}
+                                onDragOver={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  if (dragItem?.kind === 'category') setDragOverKey(catEditKey);
+                                }}
+                                onDragLeave={() => setDragOverKey((k) => (k === catEditKey ? null : k))}
+                                onDrop={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  handleDropOnCategory(group.id, cat.id);
+                                }}
+                                onDragEnd={() => {
+                                  setDragItem(null);
+                                  setDragOverKey(null);
+                                }}
+                                onClick={() =>
+                                  handleSelectRow({ type: 'category', groupId: group.id, categoryId: cat.id })
+                                }
+                                className={`group/cat grid grid-cols-[minmax(0,1fr)_96px_96px] sm:grid-cols-[minmax(0,1fr)_120px_112px_124px] items-center px-4 py-2 transition cursor-pointer ${
+                                  isDragOverCat ? 'border-t-2 border-t-[#3B5EDA]' : ''
+                                } ${
+                                  isCatSelected
+                                    ? 'bg-[#EEF2FF] dark:bg-[#1B2444] border-l-[3px] border-l-[#3B5EDA] pl-[13px]'
+                                    : 'bg-white dark:bg-[#0F1219] hover:bg-slate-50 dark:hover:bg-slate-800/35'
+                                }`}
+                              >
+                                {/* Category Name + Target/Rollover Badges + Progress Bar */}
+                                <div className="min-w-0 pl-2 sm:pl-4 pr-3">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <GripVertical className="w-3 h-3 text-slate-300 dark:text-slate-600 hidden md:block md:opacity-0 md:group-hover/cat:opacity-100 cursor-grab shrink-0 -ml-2" />
+                                    <span className="text-[13px] md:text-[14px] font-medium text-slate-800 dark:text-slate-100 truncate">
+                                      {cat.name}
+                                    </span>
+
+                                    {!isGroupMode && cat.rollover === 1 && (
+                                      <span
+                                        title={`Sinking Fund Rollover (Carryover: ${formatCurrency(cat.carryover)})`}
+                                        className="text-[#3B5EDA] dark:text-[#7A94FF] shrink-0"
+                                      >
+                                        <RefreshCw className="w-3 h-3" />
+                                      </span>
+                                    )}
+
+                                    {!isGroupMode && cat.target_amount > 0 && (
+                                      <span
+                                        title={`Monthly Target: ${formatCurrency(cat.target_amount)}`}
+                                        className={`hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
+                                          cat.underfunded > 0
+                                            ? 'bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/20 dark:text-amber-300'
+                                            : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                                        }`}
+                                      >
+                                        <Target className="w-2.5 h-2.5" />
+                                        {formatCurrency(cat.target_amount)}
+                                      </span>
+                                    )}
+
+                                    {cat.notes && (
+                                      <span title={cat.notes} className="text-slate-400 shrink-0 hidden sm:inline">
+                                        <StickyNote className="w-3 h-3" />
+                                      </span>
+                                    )}
+
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openCatModal(group.id, cat);
+                                      }}
+                                      className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 opacity-100 md:opacity-0 md:group-hover/cat:opacity-100 transition cursor-pointer shrink-0"
+                                      title="Edit category"
+                                    >
+                                      <Pencil className="w-3 h-3" />
+                                    </button>
+                                  </div>
+
+                                  {!isGroupMode && (
+                                    <YnabProgressBar
+                                      budgeted={cat.budgeted}
+                                      activity={cat.activity}
+                                      available={cat.available}
+                                      targetAmount={cat.target_amount}
+                                      underfunded={cat.underfunded}
+                                    />
+                                  )}
+                                </div>
+
+                                {/* Assigned */}
+                                <div className="text-right">
+                                  {!isGroupMode ? (
+                                    <BudgetAmountCell
+                                      value={cat.budgeted}
+                                      controlledEditing={activeEditKey === catEditKey}
+                                      onRequestEdit={() => {
+                                        setSelected({ type: 'category', groupId: group.id, categoryId: cat.id });
+                                        setActiveEditKey(catEditKey);
+                                      }}
+                                      onEndEdit={() => setActiveEditKey((k) => (k === catEditKey ? null : k))}
+                                      onNavigate={(d) => navigateEditCell(catEditKey, d)}
+                                      onSave={(cents) =>
+                                        handleSaveAllocation('category', cat.id, cents, cat.budgeted, cat.name)
+                                      }
+                                    />
+                                  ) : (
+                                    <span className="text-xs text-slate-300 dark:text-slate-600 pr-2">—</span>
+                                  )}
+                                </div>
+
+                                {/* Activity */}
+                                <div className="text-right hidden sm:block pr-2">
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onFilterCategory(cat.id);
+                                    }}
+                                    title="View transactions in this category"
+                                    className={`text-[13px] tabular-nums hover:underline cursor-pointer ${
+                                      cat.activity === 0
+                                        ? 'text-slate-400 dark:text-slate-500'
+                                        : 'text-slate-700 dark:text-slate-300 font-medium'
+                                    }`}
+                                  >
+                                    {formatCurrency(cat.activity)}
+                                  </button>
+                                </div>
+
+                                {/* Available Pill */}
+                                <div className="text-right">
+                                  {!isGroupMode ? (
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setSelected({ type: 'category', groupId: group.id, categoryId: cat.id });
+                                        openMoveMoney(`category:${cat.id}`, cat.available);
+                                      }}
+                                      title="Click to move money"
+                                      className={`inline-block px-2.5 py-0.5 rounded-full text-[12px] font-bold tabular-nums transition hover:brightness-95 cursor-pointer ${getAvailablePillClass(
+                                        cat.available,
+                                        cat.budgeted,
+                                        cat.activity,
+                                        cat.underfunded
+                                      )}`}
+                                    >
+                                      {formatCurrency(cat.available)}
+                                    </button>
+                                  ) : (
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onFilterCategory(cat.id);
+                                      }}
+                                      className="text-[12px] tabular-nums font-medium text-slate-500 dark:text-slate-400 hover:text-[#3B5EDA] cursor-pointer"
+                                    >
+                                      {formatCurrency(cat.activity)}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Right-Side YNAB Inspector Panel (Desktop xl+) */}
+        <aside className="hidden xl:flex xl:flex-col w-[318px] shrink-0 border-l border-slate-200 dark:border-slate-800 bg-[#F7F8FA] dark:bg-[#131722] overflow-y-auto p-4 space-y-4">
+          {selectedCategory && selectedGroup ? (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    {selectedGroup.name}
+                  </div>
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white truncate">
+                    {selectedCategory.name}
+                  </h2>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    onClick={() => openCatModal(selectedGroup.id, selectedCategory)}
+                    className="p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+                    title="Edit category"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => setSelected(null)}
+                    className="p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+                    title="Back to Month Summary"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              {renderSelectedDetailContent()}
+            </>
+          ) : selectedGroup ? (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Category Group
+                  </div>
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white truncate">
+                    {selectedGroup.name}
+                  </h2>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    onClick={() => openGroupModal(selectedGroup)}
+                    className="p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+                    title="Edit group"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => setSelected(null)}
+                    className="p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              {renderSelectedDetailContent()}
+            </>
+          ) : (
+            /* Default Month Summary Inspector */
+            <>
+              <div className="rounded-xl bg-white dark:bg-[#181D2B] border border-slate-200/90 dark:border-slate-800 p-4 space-y-3">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  {formatMonthLabel(month)} Summary
+                </div>
+                {data && (
+                  <div className="space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">Expected Income</span>
+                      <BudgetAmountCell value={data.income.budgeted} onSave={handleSaveIncomeBudget} />
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">Actual Income</span>
+                      <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                        {formatCurrency(data.income.actual)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <span className="text-slate-500">Total Assigned</span>
+                      <span className="font-semibold tabular-nums">
+                        {formatCurrency(data.summary.total_budgeted)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">Total Activity</span>
+                      <span className="font-semibold tabular-nums">
+                        {formatCurrency(data.summary.total_activity)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <span className="font-semibold text-slate-700 dark:text-slate-200">Net Cash Flow</span>
+                      <span
+                        className={`font-bold tabular-nums ${
+                          data.summary.net_cash_flow >= 0
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-red-500'
+                        }`}
+                      >
+                        {formatCurrency(data.summary.net_cash_flow, { showSign: true })}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Auto-Assign Card */}
+              <div className="rounded-xl bg-white dark:bg-[#181D2B] border border-slate-200/90 dark:border-slate-800 p-4 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-400">
+                  <Sparkles className="w-3.5 h-3.5 text-[#3B5EDA]" />
+                  Auto-Assign
+                </div>
+
+                {totalUnderfunded > 0 && (
+                  <button
+                    onClick={handleAutoAssignUnderfunded}
+                    disabled={autoAssigning}
+                    className="w-full py-2 px-3 rounded-lg bg-[#FEF0C7] dark:bg-amber-500/20 hover:brightness-95 text-[#9A5B04] dark:text-amber-300 text-xs font-bold flex items-center justify-between transition cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Target className="w-3.5 h-3.5" />
+                      {autoAssigning ? 'Funding...' : 'Underfunded'}
+                    </span>
+                    <span className="tabular-nums">{formatCurrency(totalUnderfunded)}</span>
+                  </button>
+                )}
+
+                <button
+                  onClick={handleCopyPrevious}
+                  disabled={copying}
+                  className="w-full py-2 px-3 rounded-lg bg-[#EEF2FF] dark:bg-indigo-500/15 hover:bg-[#E0E7FF] dark:hover:bg-indigo-500/25 text-[#3B5EDA] dark:text-[#8CA4FF] text-xs font-semibold flex items-center justify-between transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Copy className="w-3.5 h-3.5" />
+                    {copying ? 'Copying...' : 'Copy Last Month'}
+                  </span>
+                  <span className="text-[11px] opacity-75">→</span>
+                </button>
+
+                <button
+                  onClick={() => openMoveMoney('rta', leftToBudget)}
+                  className="w-full py-2 px-3 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-between transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <ArrowRightLeft className="w-3.5 h-3.5" />
+                    Move Money
+                  </span>
+                  <span className="text-[11px] opacity-75">→</span>
+                </button>
+              </div>
+
+              {/* Overspent Spotlight */}
+              {overspentItems.length > 0 && (
+                <div className="rounded-xl bg-white dark:bg-[#181D2B] border border-red-200 dark:border-red-900/60 overflow-hidden">
+                  <div className="px-3.5 py-2.5 bg-[#FDE2E2]/60 dark:bg-red-500/15 border-b border-red-200/70 dark:border-red-900/50 text-xs font-bold text-[#B91C1C] dark:text-red-300">
+                    Overspent ({overspentItems.length})
+                  </div>
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {overspentItems.map((item) => (
+                      <button
+                        key={item.key}
+                        onClick={() => openMoveMoney(item.key, item.available)}
+                        className="w-full px-3.5 py-2 flex items-center justify-between text-xs hover:bg-slate-50 dark:hover:bg-slate-800/50 transition cursor-pointer text-left"
+                      >
+                        <span className="font-medium truncate pr-2">{item.name}</span>
+                        <span className="font-bold tabular-nums text-[#B91C1C] dark:text-red-400 shrink-0">
+                          {formatCurrency(item.available)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="text-[11px] text-slate-400 px-1 leading-relaxed">
+                Tip: Drag rows to reorder, press <strong>Enter / Tab</strong> in Assigned to jump to the next
+                row, or type math like{' '}
+                <code className="px-1 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800">200+45</code>.
+              </div>
+            </>
+          )}
+        </aside>
+      </div>
+
+      {/* Mobile/iPad Category & Group Inspector Drawer (< xl) */}
+      <ResponsiveModal
+        opened={mobileDetailOpen && Boolean(selectedCategory || selectedGroup)}
+        variant="drawer"
+        title={selectedCategory ? selectedCategory.name : selectedGroup?.name || ''}
+        subtitle={selectedCategory ? selectedGroup?.name : 'Category Group'}
+        onClose={() => setMobileDetailOpen(false)}
+        headerRight={
+          <button
+            onClick={() => {
+              setMobileDetailOpen(false);
+              if (selectedCategory && selectedGroup) {
+                openCatModal(selectedGroup.id, selectedCategory);
+              } else if (selectedGroup) {
+                openGroupModal(selectedGroup);
+              }
+            }}
+            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
+          >
+            Edit
+          </button>
+        }
+      >
+        <div className="p-4 bg-[#F7F8FA] dark:bg-[#131722]">{renderSelectedDetailContent()}</div>
+      </ResponsiveModal>
+
+      {/* Move Money Dialog */}
+      <ResponsiveModal
+        opened={moveModal.opened}
+        title="Move Money"
+        maxWidthClass="md:max-w-sm"
+        onClose={() => setMoveModal((m) => ({ ...m, opened: false }))}
+      >
+        <form onSubmit={executeMoveMoney} className="p-5 space-y-4">
+          {moveModal.error && (
+            <div className="p-2.5 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-medium">
+              {moveModal.error}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              Amount ($)
+            </label>
+            <input
+              autoFocus
+              type="text"
+              inputMode="decimal"
+              placeholder="0.00"
+              value={moveModal.amountStr}
+              onChange={(e) => setMoveModal((m) => ({ ...m, amountStr: e.target.value }))}
+              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-base font-bold tabular-nums outline-none focus:border-[#3B5EDA]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              From
+            </label>
+            <select
+              value={moveModal.fromKey}
+              onChange={(e) => setMoveModal((m) => ({ ...m, fromKey: e.target.value }))}
+              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+            >
+              {budgetTargetOptions.map((opt) => (
+                <option key={opt.key} value={opt.key}>
+                  {opt.groupName ? `${opt.groupName}: ${opt.label}` : opt.label} ({formatCurrency(opt.available)})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              To
+            </label>
+            <select
+              value={moveModal.toKey}
+              onChange={(e) => setMoveModal((m) => ({ ...m, toKey: e.target.value }))}
+              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+            >
+              {budgetTargetOptions.map((opt) => (
+                <option key={opt.key} value={opt.key}>
+                  {opt.groupName ? `${opt.groupName}: ${opt.label}` : opt.label} ({formatCurrency(opt.available)})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setMoveModal((m) => ({ ...m, opened: false }))}
+              className="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={moveModal.saving}
+              className="px-4 py-2 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-60"
+            >
+              {moveModal.saving ? 'Moving...' : 'Move Money'}
+            </button>
+          </div>
+        </form>
+      </ResponsiveModal>
+
+      {/* Group Add/Edit Modal */}
+      <ResponsiveModal
+        opened={groupModal.opened}
+        title={groupModal.group ? 'Edit Category Group' : 'New Category Group'}
+        maxWidthClass="md:max-w-md"
+        onClose={() => setGroupModal({ opened: false, group: null })}
+      >
+        <form onSubmit={saveGroup} className="p-5 space-y-4">
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              Group Name
+            </label>
+            <input
+              autoFocus
+              type="text"
+              placeholder="e.g. Dining & Fun"
+              value={groupName}
+              onChange={(e) => setGroupName(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+              Budgeting Mode
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setGroupMode('category')}
+                className={`py-2 px-3 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                  groupMode === 'category'
+                    ? 'bg-[#3B5EDA] text-white border-[#3B5EDA]'
+                    : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                By Category
+              </button>
+              <button
+                type="button"
+                onClick={() => setGroupMode('group')}
+                className={`py-2 px-3 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                  groupMode === 'group'
+                    ? 'bg-[#3B5EDA] text-white border-[#3B5EDA]'
+                    : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                By Group
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-1">
+              {groupMode === 'group'
+                ? 'Single pooled budget for the whole group; child categories track spending.'
+                : 'Individual budget target for each child category.'}
+            </p>
+          </div>
+
+          {groupMode === 'group' && (
+            <>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Monthly Target ($)
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="Optional, e.g. 600.00"
+                  value={groupTargetStr}
+                  onChange={(e) => setGroupTargetStr(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm tabular-nums outline-none focus:border-[#3B5EDA]"
+                />
+              </div>
+
+              <label className="flex items-center justify-between gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer">
+                <div>
+                  <div className="text-xs font-semibold">Sinking Fund Rollover</div>
+                  <div className="text-[11px] text-slate-400">Carry unspent group balance across months</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={groupRollover}
+                  onChange={(e) => setGroupRollover(e.target.checked)}
+                  className="h-4 w-4 accent-[#3B5EDA] cursor-pointer"
+                />
+              </label>
+            </>
+          )}
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              Notes
+            </label>
+            <textarea
+              rows={2}
+              placeholder="Optional notes..."
+              value={groupNotes}
+              onChange={(e) => setGroupNotes(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA] resize-none"
+            />
+          </div>
+
+          <div className="flex items-center justify-between pt-2">
+            {groupModal.group ? (
+              <button
+                type="button"
+                onClick={deleteGroup}
+                className="px-3 py-2 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-500/10 cursor-pointer"
+              >
+                Delete Group
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setGroupModal({ opened: false, group: null })}
+                className="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-bold shadow-xs cursor-pointer"
+              >
+                {groupModal.group ? 'Save Changes' : 'Create Group'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </ResponsiveModal>
+
+      {/* Category Add/Edit Modal */}
+      <ResponsiveModal
+        opened={catModal.opened}
+        title={catModal.category ? 'Edit Category' : 'New Category'}
+        maxWidthClass="md:max-w-md"
+        onClose={() => setCatModal({ opened: false, groupId: 0, category: null })}
+      >
+        <form onSubmit={saveCategory} className="p-5 space-y-4">
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              Category Name
+            </label>
+            <input
+              autoFocus
+              type="text"
+              placeholder="e.g. Groceries"
+              value={catName}
+              onChange={(e) => setCatName(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              Monthly Target ($)
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              placeholder="Optional, e.g. 500.00"
+              value={catTargetStr}
+              onChange={(e) => setCatTargetStr(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm tabular-nums outline-none focus:border-[#3B5EDA]"
+            />
+          </div>
+
+          <label className="flex items-center justify-between gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer">
+            <div>
+              <div className="text-xs font-semibold">Sinking Fund Rollover</div>
+              <div className="text-[11px] text-slate-400">Carry unspent balance across months</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={catRollover}
+              onChange={(e) => setCatRollover(e.target.checked)}
+              className="h-4 w-4 accent-[#3B5EDA] cursor-pointer"
+            />
+          </label>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              Notes
+            </label>
+            <textarea
+              rows={2}
+              placeholder="Due date, autopay account, reminders..."
+              value={catNotes}
+              onChange={(e) => setCatNotes(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA] resize-none"
+            />
+          </div>
+
+          <div className="flex items-center justify-between pt-2">
+            {catModal.category ? (
+              <button
+                type="button"
+                onClick={deleteCategory}
+                className="px-3 py-2 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-500/10 cursor-pointer"
+              >
+                Delete Category
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCatModal({ opened: false, groupId: 0, category: null })}
+                className="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-bold shadow-xs cursor-pointer"
+              >
+                {catModal.category ? 'Save Changes' : 'Create Category'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </ResponsiveModal>
+    </div>
+  );
+}

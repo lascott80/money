@@ -1,0 +1,54 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Hono } from 'hono';
+import { serve } from '@hono/node-server';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { initDb } from './db.js';
+import { authRoutes } from './routes/auth.js';
+import { accountRoutes } from './routes/accounts.js';
+import { budgetRoutes } from './routes/budget.js';
+import { transactionRoutes } from './routes/transactions.js';
+import { payeeRoutes } from './routes/payees.js';
+import { scheduledRoutes } from './routes/scheduled.js';
+import { reportRoutes } from './routes/reports.js';
+import { exportRoutes } from './routes/export.js';
+
+initDb();
+
+const app = new Hono();
+
+app.get('/api/health', (c) => c.json({ ok: true, app: 'Money' }));
+
+app.route('/api', authRoutes);
+app.route('/api', accountRoutes);
+app.route('/api', budgetRoutes);
+app.route('/api', transactionRoutes);
+app.route('/api', payeeRoutes);
+app.route('/api', scheduledRoutes);
+app.route('/api', reportRoutes);
+app.route('/api', exportRoutes);
+
+// Serve built Vite SPA in production
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const distDir = path.resolve(__dirname, '../dist');
+
+if (fs.existsSync(distDir)) {
+  app.use('*', serveStatic({ root: './dist' }));
+  app.get('*', (c) => {
+    if (c.req.path.startsWith('/api/')) {
+      return c.json({ error: 'Not found' }, 404);
+    }
+    const html = fs.readFileSync(path.join(distDir, 'index.html'), 'utf-8');
+    return c.html(html);
+  });
+}
+
+const port = Number(process.env.PORT || 3000);
+console.log(`Money server listening on http://0.0.0.0:${port}`);
+
+serve({
+  fetch: app.fetch,
+  port,
+  hostname: '0.0.0.0',
+});
