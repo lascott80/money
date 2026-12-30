@@ -13,6 +13,7 @@ import { AccountsPage } from './pages/AccountsPage';
 import { TransactionsPage } from './pages/TransactionsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { PayeesPage } from './pages/PayeesPage';
+import { ScheduledPage } from './pages/ScheduledPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AccountSheet } from './components/AccountSheet';
 import { ReconcileSheet } from './components/ReconcileSheet';
@@ -38,6 +39,7 @@ function parseRouteFromLocation(): { tab: NavTab; accountId: number | null } {
   if (path === '/budget') return { tab: 'budget', accountId: null };
   if (path === '/accounts') return { tab: 'accounts', accountId: null };
   if (path === '/activity' || path === '/transactions') return { tab: 'transactions', accountId: null };
+  if (path === '/scheduled' || path === '/recurring') return { tab: 'scheduled', accountId: null };
   if (path === '/payees') return { tab: 'payees', accountId: null };
   if (path === '/reflect' || path === '/reports') return { tab: 'reports', accountId: null };
   if (path === '/settings') return { tab: 'settings', accountId: null };
@@ -48,6 +50,7 @@ function buildPathForRoute(tab: NavTab, accountId: number | null): string {
   if (tab === 'dashboard') return '/dashboard';
   if (tab === 'accounts') return accountId ? `/accounts/${accountId}` : '/accounts';
   if (tab === 'transactions') return '/activity';
+  if (tab === 'scheduled') return '/scheduled';
   if (tab === 'payees') return '/payees';
   if (tab === 'reports') return '/reflect';
   if (tab === 'settings') return '/settings';
@@ -93,10 +96,12 @@ export default function App() {
     opened: boolean;
     item: ScheduledTransaction | null;
     defaultAccountId: number | null;
+    defaultPreset: 'paycheck' | 'bill' | null;
   }>({
     opened: false,
     item: null,
     defaultAccountId: null,
+    defaultPreset: null,
   });
 
   const navigate = useCallback((nextTab: NavTab, nextAccountId: number | null = null, replace = false) => {
@@ -241,6 +246,7 @@ export default function App() {
                 }
                 onOpenBudget={() => navigate('budget')}
                 onOpenActivity={() => navigate('transactions')}
+                onOpenScheduled={() => navigate('scheduled')}
                 onOpenReflect={() => navigate('reports')}
                 onAddScheduled={() =>
                   setSchedModal({
@@ -248,10 +254,16 @@ export default function App() {
                     item: null,
                     defaultAccountId:
                       accounts.find((a) => a.closed === 0 && a.on_budget === 1)?.id || accounts[0]?.id || null,
+                    defaultPreset: null,
                   })
                 }
                 onEditScheduled={(item) =>
-                  setSchedModal({ opened: true, item, defaultAccountId: item.account_id })
+                  setSchedModal({
+                    opened: true,
+                    item,
+                    defaultAccountId: item.account_id,
+                    defaultPreset: null,
+                  })
                 }
               />
             )}
@@ -288,10 +300,20 @@ export default function App() {
                   setTxModal({ opened: true, transaction: tx, defaultAccountId: tx.account_id })
                 }
                 onAddScheduled={(accountId) =>
-                  setSchedModal({ opened: true, item: null, defaultAccountId: accountId })
+                  setSchedModal({
+                    opened: true,
+                    item: null,
+                    defaultAccountId: accountId,
+                    defaultPreset: null,
+                  })
                 }
                 onEditScheduled={(item) =>
-                  setSchedModal({ opened: true, item, defaultAccountId: item.account_id })
+                  setSchedModal({
+                    opened: true,
+                    item,
+                    defaultAccountId: item.account_id,
+                    defaultPreset: null,
+                  })
                 }
                 onDataChanged={handleDataChanged}
               />
@@ -313,10 +335,45 @@ export default function App() {
                   setTxModal({ opened: true, transaction: tx, defaultAccountId: tx.account_id })
                 }
                 onAddScheduled={() =>
-                  setSchedModal({ opened: true, item: null, defaultAccountId: null })
+                  setSchedModal({
+                    opened: true,
+                    item: null,
+                    defaultAccountId: null,
+                    defaultPreset: null,
+                  })
                 }
                 onEditScheduled={(item) =>
-                  setSchedModal({ opened: true, item, defaultAccountId: item.account_id })
+                  setSchedModal({
+                    opened: true,
+                    item,
+                    defaultAccountId: item.account_id,
+                    defaultPreset: null,
+                  })
+                }
+                onDataChanged={handleDataChanged}
+              />
+            )}
+
+            {activeTab === 'scheduled' && (
+              <ScheduledPage
+                scheduled={scheduled}
+                accounts={accounts}
+                onAddScheduled={(preset) =>
+                  setSchedModal({
+                    opened: true,
+                    item: null,
+                    defaultAccountId:
+                      accounts.find((a) => a.closed === 0 && a.on_budget === 1)?.id || accounts[0]?.id || null,
+                    defaultPreset: preset ?? null,
+                  })
+                }
+                onEditScheduled={(item) =>
+                  setSchedModal({
+                    opened: true,
+                    item,
+                    defaultAccountId: item.account_id,
+                    defaultPreset: null,
+                  })
                 }
                 onDataChanged={handleDataChanged}
               />
@@ -344,7 +401,12 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'settings' && <SettingsPage onOpenPayees={() => navigate('payees')} />}
+            {activeTab === 'settings' && (
+              <SettingsPage
+                onOpenPayees={() => navigate('payees')}
+                onOpenScheduled={() => navigate('scheduled')}
+              />
+            )}
           </Layout>
 
           <TransactionSheet
@@ -376,10 +438,18 @@ export default function App() {
             opened={schedModal.opened}
             item={schedModal.item}
             defaultAccountId={schedModal.defaultAccountId}
+            defaultPreset={schedModal.defaultPreset}
             accounts={accounts}
             categoryGroups={categoryGroups}
             payees={payees}
-            onClose={() => setSchedModal({ opened: false, item: null, defaultAccountId: null })}
+            onClose={() =>
+              setSchedModal({
+                opened: false,
+                item: null,
+                defaultAccountId: null,
+                defaultPreset: null,
+              })
+            }
             onSaved={handleDataChanged}
           />
         </>

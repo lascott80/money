@@ -7,6 +7,7 @@ import {
   Trash2,
   Shield,
   Store,
+  CalendarClock,
   Sun,
   Moon,
   Monitor,
@@ -21,7 +22,13 @@ import { useUndo } from '../context/UndoContext';
 import type { User } from '../lib/types';
 import { ResponsiveModal } from '../components/ResponsiveModal';
 
-export function SettingsPage({ onOpenPayees }: { onOpenPayees?: () => void }) {
+export function SettingsPage({
+  onOpenPayees,
+  onOpenScheduled,
+}: {
+  onOpenPayees?: () => void;
+  onOpenScheduled?: () => void;
+}) {
   const { user, logout } = useAuth();
   const { mode, setMode } = useTheme();
   const { showToast } = useUndo();
@@ -265,6 +272,29 @@ export function SettingsPage({ onOpenPayees }: { onOpenPayees?: () => void }) {
               Data & Management
             </div>
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {onOpenScheduled && (
+                <button
+                  type="button"
+                  onClick={onOpenScheduled}
+                  className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="h-9 w-9 rounded-xl bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#3B5EDA] dark:text-[#8CA4FF] flex items-center justify-center shrink-0">
+                      <CalendarClock className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Scheduled Bills & Paychecks
+                      </div>
+                      <div className="text-xs text-slate-400 truncate">
+                        Manage recurring bills, paychecks, auto-enter, and upcoming transfers
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+              )}
+
               {onOpenPayees && (
                 <button
                   type="button"

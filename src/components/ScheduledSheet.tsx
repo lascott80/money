@@ -14,6 +14,7 @@ interface ScheduledSheetProps {
   opened: boolean;
   item: ScheduledTransaction | null;
   defaultAccountId?: number | null;
+  defaultPreset?: 'paycheck' | 'bill' | null;
   accounts: Account[];
   categoryGroups: CategoryGroup[];
   payees: PayeeInfo[];
@@ -25,6 +26,7 @@ export function ScheduledSheet({
   opened,
   item,
   defaultAccountId,
+  defaultPreset,
   accounts,
   categoryGroups,
   payees,
@@ -74,19 +76,20 @@ export function ScheduledSheet({
       setAutoPost(item.auto_post === 1);
     } else {
       const firstAcc = defaultAccountId || accounts.find((a) => a.closed === 0)?.id || accounts[0]?.id || 0;
-      setMode('expense');
+      const isPaycheckPreset = defaultPreset === 'paycheck';
+      setMode(isPaycheckPreset ? 'income' : 'expense');
       setAccountId(firstAcc);
       setTransferAccountId(accounts.find((a) => a.id !== firstAcc)?.id || 0);
       setNextDate(getTodayISO());
       setEndDate('');
-      setFrequency('monthly');
+      setFrequency(isPaycheckPreset ? 'biweekly' : 'monthly');
       setAmountStr('');
-      setPayee('');
+      setPayee(isPaycheckPreset ? 'Paycheck' : '');
       setCategoryId('');
       setMemo('');
       setAutoPost(false);
     }
-  }, [opened, item, defaultAccountId, accounts]);
+  }, [opened, item, defaultAccountId, defaultPreset, accounts]);
 
   const absAmountCents = Math.abs(evaluateCurrencyExpression(amountStr));
 

@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Layers,
   Store,
+  CalendarClock,
   PanelLeft,
   X,
 } from 'lucide-react';
@@ -24,6 +25,7 @@ export type NavTab =
   | 'budget'
   | 'accounts'
   | 'transactions'
+  | 'scheduled'
   | 'payees'
   | 'reports'
   | 'settings';
@@ -248,6 +250,20 @@ export function Layout({
             <Layers className="w-[17px] h-[17px] shrink-0" />
             <span>All Accounts</span>
           </span>
+        </button>
+
+        <button
+          onClick={() => navigateFromSidebar('scheduled')}
+          className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-[14px] font-medium transition cursor-pointer ${
+            activeTab === 'scheduled'
+              ? 'bg-[#4E60FF] text-white font-semibold shadow-xs'
+              : 'text-indigo-100/90 hover:bg-white/10 hover:text-white'
+          }`}
+        >
+          <span className="flex items-center gap-2.5">
+            <CalendarClock className="w-[17px] h-[17px] shrink-0" />
+            <span>Scheduled</span>
+          </span>
           {dueCount > 0 && (
             <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-rose-500 text-white leading-none">
               {dueCount}
@@ -410,6 +426,24 @@ export function Layout({
                 {formatCurrency(netWorth)}
               </strong>
             </span>
+            <button
+              onClick={() => onChangeTab('scheduled')}
+              aria-label="Scheduled"
+              title="Scheduled Bills & Paychecks"
+              className={`relative h-8 px-2 rounded-lg flex items-center gap-1.5 text-xs font-semibold transition cursor-pointer ${
+                activeTab === 'scheduled'
+                  ? 'bg-[#4E60FF] text-white'
+                  : 'text-indigo-200 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <CalendarClock className="w-4 h-4" />
+              <span className="hidden sm:inline">Scheduled</span>
+              {dueCount > 0 && (
+                <span className="px-1 min-w-[15px] h-[15px] rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center leading-none">
+                  {dueCount}
+                </span>
+              )}
+            </button>
             <button
               onClick={() => onChangeTab('reports')}
               aria-label="Reflect"

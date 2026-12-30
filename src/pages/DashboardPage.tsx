@@ -48,6 +48,7 @@ interface DashboardPageProps {
   onEditTransaction: (tx: Transaction) => void;
   onOpenBudget: () => void;
   onOpenActivity: () => void;
+  onOpenScheduled?: () => void;
   onOpenReflect: () => void;
   onAddScheduled?: () => void;
   onEditScheduled?: (item: ScheduledTransaction) => void;
@@ -93,6 +94,7 @@ export function DashboardPage({
   onEditTransaction,
   onOpenBudget,
   onOpenActivity,
+  onOpenScheduled,
   onOpenReflect,
   onAddScheduled,
   onEditScheduled,
@@ -712,7 +714,7 @@ export function DashboardPage({
                   </button>
                 )}
                 <button
-                  onClick={onOpenActivity}
+                  onClick={onOpenScheduled || onOpenActivity}
                   className="text-xs font-semibold text-[#3B5EDA] dark:text-[#8CA4FF] hover:underline flex items-center gap-0.5 cursor-pointer"
                 >
                   All <ChevronRight className="w-3.5 h-3.5" />
