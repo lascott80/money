@@ -62,6 +62,7 @@ export function TransactionsPage({
 }: TransactionsPageProps) {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
+  const [chipCounts, setChipCounts] = useState({ uncategorized: 0, uncleared: 0, flagged: 0 });
   const [search, setSearch] = useState('');
   const [quickFilter, setQuickFilter] = useState<'all' | 'uncategorized' | 'uncleared' | 'flagged'>('all');
   const [accountFilter, setAccountFilter] = useState('');
@@ -118,6 +119,27 @@ export function TransactionsPage({
         `/api/transactions?${params.toString()}`
       );
       setTransactions(res.transactions);
+      if (quickFilter === 'all' && !search.trim() && !accountFilter && !categoryFilter && !statusFilter && !flagFilter) {
+        let uncategorized = 0;
+        let uncleared = 0;
+        let flagged = 0;
+        for (const t of res.transactions) {
+          if (t.status === 'uncleared') uncleared++;
+          if (t.flag) flagged++;
+          if (
+            t.account_on_budget === 1 &&
+            !t.category_id &&
+            !t.is_income &&
+            !t.is_split &&
+            !t.transfer_account_id &&
+            t.payee !== 'Starting Balance' &&
+            t.payee !== 'Reconciliation Balance Adjustment'
+          ) {
+            uncategorized++;
+          }
+        }
+        setChipCounts({ uncategorized, uncleared, flagged });
+      }
     } finally {
       setLoading(false);
     }
@@ -241,26 +263,14 @@ export function TransactionsPage({
           </div>
         </div>
 
-        {/* Clean Mathematical Balance Strip */}
-        <div className="flex flex-wrap items-end gap-x-4 gap-y-2 mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 text-sm">
+        {/* Balanced Summary Bar: Working Balance hero + Cleared/Uncleared breakdown */}
+        <div className="flex flex-wrap items-center justify-between gap-3 mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800/80">
           <div>
-            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Cleared</div>
-            <div className="font-bold tabular-nums leading-tight mt-0.5">{formatCurrency(clearedSum)}</div>
-          </div>
-          <span className="text-slate-300 dark:text-slate-600 font-bold text-base pb-0.5">
-            {unclearedNeg ? '−' : '+'}
-          </span>
-          <div>
-            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Uncleared</div>
-            <div className="font-bold tabular-nums text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
-              {formatCurrency(Math.abs(unclearedSum))}
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Working Balance
             </div>
-          </div>
-          <span className="text-slate-300 dark:text-slate-600 font-bold text-base pb-0.5">=</span>
-          <div>
-            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Working</div>
             <div
-              className={`font-extrabold tabular-nums text-base leading-tight mt-0.5 ${
+              className={`font-extrabold tabular-nums text-xl leading-tight mt-0.5 ${
                 workingSum < 0
                   ? 'text-[#B91C1C] dark:text-red-400'
                   : 'text-[#116A36] dark:text-emerald-400'
@@ -269,15 +279,37 @@ export function TransactionsPage({
               {formatCurrency(workingSum)}
             </div>
           </div>
+
+          <div className="flex items-center gap-2 sm:gap-3 text-xs tabular-nums">
+            <div className="px-2.5 py-1.5 rounded-lg bg-[#F7F8FA] dark:bg-[#161B26] border border-slate-200/80 dark:border-slate-800">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none">
+                Cleared
+              </div>
+              <div className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">
+                {formatCurrency(clearedSum)}
+              </div>
+            </div>
+            <span className="text-slate-300 dark:text-slate-600 font-bold text-sm">
+              {unclearedNeg ? '−' : '+'}
+            </span>
+            <div className="px-2.5 py-1.5 rounded-lg bg-[#F7F8FA] dark:bg-[#161B26] border border-slate-200/80 dark:border-slate-800">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none">
+                Uncleared
+              </div>
+              <div className="font-bold text-slate-600 dark:text-slate-300 mt-0.5">
+                {formatCurrency(Math.abs(unclearedSum))}
+              </div>
+            </div>
+          </div>
         </div>
       </header>
 
       {/* Streamlined Single Toolbar */}
       <div className="shrink-0 bg-[#F7F8FA] dark:bg-[#111520] px-4 md:px-6 pt-3 pb-1 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 overflow-x-auto">
+        <div className="flex items-center gap-2.5 overflow-x-auto">
           <button
             onClick={() => setInlineAddOpen((v) => !v)}
-            className="hidden sm:inline-flex px-3 py-1.5 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-bold items-center gap-1.5 shadow-2xs transition shrink-0 cursor-pointer"
+            className="hidden sm:inline-flex px-3.5 py-1.5 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-bold items-center gap-1.5 shadow-2xs transition shrink-0 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             Add
@@ -290,29 +322,47 @@ export function TransactionsPage({
             Add
           </button>
 
-          <div className="flex items-center gap-1">
+          <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/75 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/70">
             {(
               [
-                { id: 'all', label: 'All' },
-                { id: 'uncategorized', label: 'Needs Category' },
-                { id: 'uncleared', label: 'Uncleared' },
-                { id: 'flagged', label: 'Flagged' },
+                { id: 'all', label: 'All', count: 0 },
+                { id: 'uncategorized', label: 'Needs Category', count: chipCounts.uncategorized },
+                { id: 'uncleared', label: 'Uncleared', count: chipCounts.uncleared },
+                { id: 'flagged', label: 'Flagged', count: chipCounts.flagged },
               ] as const
-            ).map((chip) => (
-              <button
-                key={chip.id}
-                onClick={() => setQuickFilter(chip.id)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition cursor-pointer ${
-                  quickFilter === chip.id
-                    ? chip.id === 'uncategorized'
-                      ? 'bg-amber-500 text-white'
-                      : 'bg-[#1E2952] text-white dark:bg-[#4E60FF]'
-                    : 'bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-300'
-                }`}
-              >
-                {chip.label}
-              </button>
-            ))}
+            ).map((chip) => {
+              const active = quickFilter === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  onClick={() => setQuickFilter(chip.id)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap transition flex items-center gap-1 cursor-pointer ${
+                    active
+                      ? chip.id === 'uncategorized'
+                        ? 'bg-amber-500 text-white shadow-2xs'
+                        : 'bg-white dark:bg-[#0F1219] text-[#1E2952] dark:text-white shadow-2xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <span>{chip.label}</span>
+                  {chip.count > 0 && (
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                        active
+                          ? chip.id === 'uncategorized'
+                            ? 'bg-white/25 text-white'
+                            : 'bg-[#EEF2FF] text-[#3B5EDA] dark:bg-indigo-500/25 dark:text-[#8CA4FF]'
+                          : chip.id === 'uncategorized'
+                            ? 'bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/20 dark:text-amber-300'
+                            : 'bg-white/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {chip.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
 

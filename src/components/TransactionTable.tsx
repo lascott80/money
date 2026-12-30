@@ -85,9 +85,9 @@ function ClearedToggleButton({
       <span
         onClick={(e) => e.stopPropagation()}
         title="Reconciled (Locked)"
-        className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-[#1EA85C]/15 text-[#148044] dark:text-emerald-400"
+        className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-[#1EA85C]/15 text-[#148044] dark:text-emerald-400"
       >
-        <Lock className="w-3 h-3" />
+        <Lock className="w-3.5 h-3.5" />
       </span>
     );
   }
@@ -98,7 +98,7 @@ function ClearedToggleButton({
       type="button"
       onClick={onClick}
       title={cleared ? 'Cleared (click to mark uncleared)' : 'Uncleared (click to clear)'}
-      className={`inline-flex items-center justify-center h-5 w-5 rounded-full text-[10px] font-extrabold transition cursor-pointer ${
+      className={`inline-flex items-center justify-center h-6 w-6 rounded-full text-[11px] font-extrabold transition cursor-pointer touch-manipulation ${
         cleared
           ? 'bg-[#1EA85C] text-white shadow-2xs'
           : 'border border-slate-300 dark:border-slate-600 text-slate-400 hover:border-[#1EA85C] hover:text-[#1EA85C]'
@@ -124,7 +124,7 @@ function CategoryBadge({
 
   if (tx.is_split) {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-500/12 text-indigo-700 dark:text-indigo-300">
+      <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-500/12 text-indigo-700 dark:text-indigo-300">
         Split ({tx.splits.length})
       </span>
     );
@@ -134,17 +134,17 @@ function CategoryBadge({
       <button
         type="button"
         onClick={clickable ? onClick : undefined}
-        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#D7F5E3] text-[#116A36] dark:bg-emerald-500/20 dark:text-emerald-300 ${wrapClass}`}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#D7F5E3] text-[#116A36] dark:bg-emerald-500/20 dark:text-emerald-300 ${wrapClass}`}
       >
-        <span className="h-1.5 w-1.5 rounded-full bg-[#1EA85C] shrink-0" />
+        <span className="h-2 w-2 rounded-full bg-[#1EA85C] shrink-0" />
         Inflow: Ready to Assign
       </button>
     );
   }
   if (tx.transfer_account_id) {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-        <ArrowLeftRight className="w-2.5 h-2.5 text-[#3B5EDA] shrink-0" />
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+        <ArrowLeftRight className="w-3 h-3 text-[#3B5EDA] shrink-0" />
         {tx.category_name ? `${tx.category_name}` : 'Transfer'}
       </span>
     );
@@ -155,10 +155,10 @@ function CategoryBadge({
         type="button"
         onClick={clickable ? onClick : undefined}
         title={clickable ? 'Click to change category' : undefined}
-        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200 max-w-[190px] ${wrapClass}`}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200 max-w-[210px] ${wrapClass}`}
       >
         <span
-          className="h-1.5 w-1.5 rounded-full shrink-0"
+          className="h-2 w-2 rounded-full shrink-0"
           style={{ backgroundColor: dotColor || '#64748B' }}
         />
         <span className="truncate">{tx.category_name}</span>
@@ -167,27 +167,27 @@ function CategoryBadge({
   }
   if (tx.payee === 'Starting Balance') {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100/90 text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
+      <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100/90 text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
         Opening Balance
       </span>
     );
   }
   if (tx.payee === 'Reconciliation Balance Adjustment') {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100/90 text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
+      <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100/90 text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
         Reconciliation
       </span>
     );
   }
   if (tx.account_on_budget === 0) {
-    return <span className="text-[11px] text-slate-400">Tracking</span>;
+    return <span className="text-xs text-slate-400">Tracking</span>;
   }
   return (
     <button
       type="button"
       onClick={clickable ? onClick : undefined}
       title={clickable ? 'Click to assign category' : undefined}
-      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#FEF0C7] text-[#9A5B04] border border-amber-300/70 dark:bg-amber-500/20 dark:border-amber-500/30 dark:text-amber-300 ${wrapClass}`}
+      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#FEF0C7] text-[#9A5B04] border border-amber-300/70 dark:bg-amber-500/20 dark:border-amber-500/30 dark:text-amber-300 ${wrapClass}`}
     >
       Needs Category
     </button>
@@ -734,14 +734,9 @@ export function TransactionTable({
     tx.payee !== 'Starting Balance' &&
     tx.payee !== 'Reconciliation Balance Adjustment';
 
-  // Show checkboxes when selectionMode is active, items are selected, or on desktop (lg+)
+  // Show checkboxes when selectionMode is active or items are selected
   const showCheckboxCol = selectionMode || selectedIds.size > 0;
-  const colSpan =
-    7 +
-    (showCheckboxCol ? 1 : 0) +
-    (showAccountColumn ? 1 : 0) +
-    (!isDateGrouped ? 1 : 0) +
-    (showRunningBalance ? 1 : 0);
+  const colSpan = 12;
 
   const renderDesktopRow = (tx: Transaction) => {
     const isOutflow = tx.amount < 0;
@@ -753,6 +748,10 @@ export function TransactionTable({
     const catCurrentVal = tx.is_income ? 'income' : tx.category_id ? String(tx.category_id) : '';
     const isSystemRow =
       tx.payee === 'Starting Balance' || tx.payee === 'Reconciliation Balance Adjustment';
+    const payeeTitle =
+      tx.payee ||
+      (tx.transfer_account_name ? `Transfer: ${tx.transfer_account_name}` : 'Untitled');
+    const initial = (payeeTitle.trim()[0] || '?').toUpperCase();
 
     return (
       <tr
@@ -762,12 +761,12 @@ export function TransactionTable({
           isSelected
             ? 'bg-[#EEF2FF]/80 dark:bg-[#1B2444]/60'
             : isSystemRow
-              ? 'bg-slate-50/45 dark:bg-slate-900/25 hover:bg-[#F4F6FA] dark:hover:bg-slate-800/40'
+              ? 'bg-slate-50/55 dark:bg-slate-900/25 hover:bg-[#F4F6FA] dark:hover:bg-slate-800/40'
               : 'hover:bg-[#F4F6FA] dark:hover:bg-slate-800/40'
         }`}
       >
         {showCheckboxCol && (
-          <td className="py-2.5 pl-4 pr-1" onClick={(e) => toggleRowSelected(e, tx.id)}>
+          <td className="py-3 pl-4 pr-1" onClick={(e) => toggleRowSelected(e, tx.id)}>
             <input
               type="checkbox"
               checked={isSelected}
@@ -776,7 +775,12 @@ export function TransactionTable({
             />
           </td>
         )}
-        <td className={`py-2.5 text-center relative ${showCheckboxCol ? 'px-1' : 'pl-3 pr-1'}`}>
+        {/* Desktop-only Flag column (hidden on iPad/tablet to avoid dead blank gutter) */}
+        <td
+          className={`hidden xl:table-cell py-3 text-center relative ${
+            showCheckboxCol ? 'px-1' : 'pl-3 pr-1'
+          }`}
+        >
           <button
             type="button"
             onClick={(e) => {
@@ -826,39 +830,82 @@ export function TransactionTable({
           )}
         </td>
         {showAccountColumn && (
-          <td className="py-2.5 px-2 text-slate-600 dark:text-slate-300 font-medium truncate max-w-[132px]">
+          <td
+            className={`py-3 px-2 text-slate-600 dark:text-slate-300 font-medium truncate max-w-[132px] ${
+              !showCheckboxCol ? 'pl-4 xl:pl-2' : ''
+            }`}
+          >
             {tx.account_name}
           </td>
         )}
         {!isDateGrouped && (
-          <td className="py-2.5 px-2 tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+          <td
+            className={`py-3 px-2 tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap ${
+              !showCheckboxCol && !showAccountColumn ? 'pl-4 xl:pl-2' : ''
+            }`}
+          >
             {formatDateShort(tx.date)}
           </td>
         )}
-        <td className="py-2.5 px-2 max-w-[260px]">
-          <div
-            className={`truncate flex items-center gap-1.5 ${
-              isSystemRow
-                ? 'font-medium text-slate-600 dark:text-slate-300'
-                : 'font-semibold text-slate-900 dark:text-slate-100'
-            }`}
-          >
-            {tx.transfer_account_id && (
-              <ArrowLeftRight className="w-3.5 h-3.5 text-[#3B5EDA] shrink-0" />
-            )}
-            <span className="truncate">
-              {tx.payee ||
-                (tx.transfer_account_name
-                  ? `Transfer: ${tx.transfer_account_name}`
-                  : 'Untitled')}
-            </span>
+        <td
+          className={`py-3 pr-2 max-w-[290px] ${
+            !showCheckboxCol && !showAccountColumn && isDateGrouped ? 'pl-4 xl:pl-2' : 'pl-2'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            {/* Compact Monarch-style Merchant / Type Avatar (especially helpful on iPad) */}
+            <div className="relative shrink-0 xl:hidden">
+              {tx.transfer_account_id ? (
+                <div className="h-7 w-7 rounded-full bg-slate-100 dark:bg-slate-800 text-[#3B5EDA] dark:text-[#8CA4FF] flex items-center justify-center">
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                </div>
+              ) : isSystemRow ? (
+                <div className="h-7 w-7 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center text-[11px] font-bold">
+                  {initial}
+                </div>
+              ) : tx.is_income || isInflow ? (
+                <div className="h-7 w-7 rounded-full bg-[#D7F5E3] dark:bg-emerald-500/20 text-[#116A36] dark:text-emerald-300 flex items-center justify-center">
+                  <ArrowDownLeft className="w-3.5 h-3.5" />
+                </div>
+              ) : (
+                <div
+                  className="h-7 w-7 rounded-full flex items-center justify-center text-[11px] font-extrabold text-white shadow-2xs"
+                  style={{ backgroundColor: dotColor || '#64748B' }}
+                >
+                  {initial}
+                </div>
+              )}
+              {flagMeta && (
+                <span
+                  title={`${flagMeta.label} flag`}
+                  className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-[#0F1219] ${flagMeta.dotClass}`}
+                />
+              )}
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <div
+                className={`truncate flex items-center gap-1.5 text-[13.5px] leading-snug ${
+                  isSystemRow
+                    ? 'font-medium text-slate-600 dark:text-slate-300'
+                    : 'font-semibold text-slate-900 dark:text-slate-100'
+                }`}
+              >
+                {tx.transfer_account_id && (
+                  <ArrowLeftRight className="hidden xl:inline w-3.5 h-3.5 text-[#3B5EDA] shrink-0" />
+                )}
+                <span className="truncate">{payeeTitle}</span>
+              </div>
+              {tx.memo && (
+                <div className="xl:hidden text-xs text-slate-400 truncate mt-0.5 leading-tight">
+                  {tx.memo}
+                </div>
+              )}
+            </div>
           </div>
-          {tx.memo && (
-            <div className="xl:hidden text-[11px] text-slate-400 truncate mt-0.5">{tx.memo}</div>
-          )}
         </td>
         <td
-          className="py-2.5 px-2"
+          className="py-3 px-2"
           onClick={(e) => {
             if (isEditingCat) e.stopPropagation();
           }}
@@ -889,18 +936,35 @@ export function TransactionTable({
             />
           )}
         </td>
-        <td className="py-2.5 px-2 text-slate-500 dark:text-slate-400 hidden xl:table-cell max-w-[220px] truncate">
+        <td className="py-3 px-2 text-slate-500 dark:text-slate-400 hidden xl:table-cell max-w-[220px] truncate">
           {tx.memo}
         </td>
-        <td className="py-2.5 pl-2 pr-3 text-right tabular-nums font-medium text-slate-800 dark:text-slate-100">
+        {/* Single unified right-aligned Amount column on iPad/tablet (< xl) */}
+        <td
+          className={`xl:hidden py-3 pl-2 pr-4 text-right tabular-nums text-[14px] font-bold whitespace-nowrap ${
+            isInflow
+              ? 'text-[#116A36] dark:text-emerald-400'
+              : isSystemRow
+                ? 'text-slate-600 dark:text-slate-300'
+                : 'text-slate-900 dark:text-slate-100'
+          }`}
+        >
+          {isInflow
+            ? `+${formatCurrency(tx.amount)}`
+            : isOutflow
+              ? `−${formatCurrency(Math.abs(tx.amount))}`
+              : formatCurrency(0)}
+        </td>
+        {/* Classic two-column Outflow | Inflow on wide desktop (xl+) */}
+        <td className="hidden xl:table-cell py-3 pl-2 pr-3 text-right tabular-nums font-medium text-slate-800 dark:text-slate-100">
           {isOutflow ? formatCurrency(Math.abs(tx.amount)) : ''}
         </td>
-        <td className="py-2.5 pl-2 pr-4 text-right tabular-nums font-semibold text-[#116A36] dark:text-emerald-400">
+        <td className="hidden xl:table-cell py-3 pl-2 pr-4 text-right tabular-nums font-semibold text-[#116A36] dark:text-emerald-400">
           {isInflow ? formatCurrency(tx.amount) : ''}
         </td>
         {showRunningBalance && (
           <td
-            className={`py-2.5 pl-2 pr-4 text-right tabular-nums text-xs font-semibold ${
+            className={`py-3 pl-2 pr-4 text-right tabular-nums text-xs font-semibold ${
               (tx.running_balance ?? 0) < 0
                 ? 'text-[#B91C1C] dark:text-red-400'
                 : 'text-slate-500 dark:text-slate-400'
@@ -909,7 +973,7 @@ export function TransactionTable({
             {tx.running_balance !== undefined ? formatCurrency(tx.running_balance) : '—'}
           </td>
         )}
-        <td className="py-2.5 pl-1 pr-4 text-center">
+        <td className="py-3 pl-1 pr-4 text-center">
           <ClearedToggleButton status={tx.status} onClick={(e) => onToggleCleared(e, tx)} />
         </td>
       </tr>
@@ -1236,22 +1300,61 @@ export function TransactionTable({
                 </th>
               )}
               <th
-                className={`py-2.5 w-[28px] text-center ${showCheckboxCol ? 'px-1' : 'pl-3 pr-1'}`}
+                className={`hidden xl:table-cell py-2.5 w-[28px] text-center ${
+                  showCheckboxCol ? 'px-1' : 'pl-3 pr-1'
+                }`}
                 title="Flag"
               >
                 <Flag className="w-3 h-3 mx-auto opacity-40" />
               </th>
-              {showAccountColumn && <th className="py-2.5 px-2 font-bold w-[132px]">Account</th>}
-              {!isDateGrouped && <SortHeader field="date" label="Date" className="px-2 w-[90px]" />}
-              <SortHeader field="payee" label="Payee" className="px-2" />
-              <SortHeader field="category" label="Category" className="px-2 w-[184px] md:w-[204px]" />
+              {showAccountColumn && (
+                <th
+                  className={`py-2.5 px-2 font-bold w-[132px] ${
+                    !showCheckboxCol ? 'pl-4 xl:pl-2' : ''
+                  }`}
+                >
+                  Account
+                </th>
+              )}
+              {!isDateGrouped && (
+                <SortHeader
+                  field="date"
+                  label="Date"
+                  className={`px-2 w-[90px] ${
+                    !showCheckboxCol && !showAccountColumn ? 'pl-4 xl:pl-2' : ''
+                  }`}
+                />
+              )}
+              <SortHeader
+                field="payee"
+                label="Payee"
+                className={
+                  !showCheckboxCol && !showAccountColumn && isDateGrouped
+                    ? 'pl-4 pr-2 xl:pl-2'
+                    : 'px-2'
+                }
+              />
+              <SortHeader field="category" label="Category" className="px-2 w-[190px] md:w-[220px]" />
               <th className="py-2.5 px-2 font-bold hidden xl:table-cell">Memo</th>
-              <SortHeader field="outflow" label="Outflow" className="pl-2 pr-3 text-right w-[104px]" />
-              <SortHeader field="inflow" label="Inflow" className="pl-2 pr-4 text-right w-[104px]" />
+              <SortHeader
+                field="outflow"
+                label="Amount"
+                className="xl:hidden pl-2 pr-4 text-right w-[124px]"
+              />
+              <SortHeader
+                field="outflow"
+                label="Outflow"
+                className="hidden xl:table-cell pl-2 pr-3 text-right w-[104px]"
+              />
+              <SortHeader
+                field="inflow"
+                label="Inflow"
+                className="hidden xl:table-cell pl-2 pr-4 text-right w-[104px]"
+              />
               {showRunningBalance && (
                 <th className="py-2.5 pl-2 pr-4 font-bold text-right w-[108px]">Balance</th>
               )}
-              <SortHeader field="status" label="C" className="pl-1 pr-4 text-center w-[48px]" />
+              <SortHeader field="status" label="C" className="pl-1 pr-4 text-center w-[52px]" />
             </tr>
           </thead>
 
@@ -1264,7 +1367,11 @@ export function TransactionTable({
                   className="bg-[#EEF2FF] dark:bg-[#1B2444] border-b border-[#3B5EDA]/30"
                 >
                   {showCheckboxCol && <td className="py-2 pl-4 pr-1" />}
-                  <td className={`py-2 text-center ${showCheckboxCol ? 'px-1' : 'pl-3 pr-1'}`}>
+                  <td
+                    className={`hidden xl:table-cell py-2 text-center ${
+                      showCheckboxCol ? 'px-1' : 'pl-3 pr-1'
+                    }`}
+                  >
                     <button
                       type="button"
                       onClick={() => {
@@ -1283,7 +1390,7 @@ export function TransactionTable({
                     </button>
                   </td>
                   {showAccountColumn && (
-                    <td className="py-2 px-1.5">
+                    <td className={`py-2 px-1.5 ${!showCheckboxCol ? 'pl-4 xl:pl-1.5' : ''}`}>
                       <select
                         value={accountId}
                         onChange={(e) => setAccountId(Number(e.target.value))}
@@ -1298,7 +1405,11 @@ export function TransactionTable({
                     </td>
                   )}
                   {!isDateGrouped && (
-                    <td className="py-2 px-1.5">
+                    <td
+                      className={`py-2 px-1.5 ${
+                        !showCheckboxCol && !showAccountColumn ? 'pl-4 xl:pl-1.5' : ''
+                      }`}
+                    >
                       <input
                         type="date"
                         value={date}
@@ -1307,7 +1418,13 @@ export function TransactionTable({
                       />
                     </td>
                   )}
-                  <td className="py-2 px-1.5">
+                  <td
+                    className={`py-2 pr-1.5 ${
+                      !showCheckboxCol && !showAccountColumn && isDateGrouped
+                        ? 'pl-4 xl:pl-1.5'
+                        : 'pl-1.5'
+                    }`}
+                  >
                     <div className="flex items-center gap-1.5">
                       {isDateGrouped && (
                         <input
@@ -1357,7 +1474,46 @@ export function TransactionTable({
                       className="w-full px-2 py-1 rounded bg-white dark:bg-[#0F1219] border border-slate-300 dark:border-slate-600 text-xs outline-none focus:border-[#3B5EDA]"
                     />
                   </td>
-                  <td className="py-2 px-1.5">
+                  {/* Compact Amount entry on < xl (Outflow / Inflow stacked or toggled) */}
+                  <td className="xl:hidden py-2 px-1.5">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (inflowStr) {
+                            setOutflowStr(inflowStr);
+                            setInflowStr('');
+                          } else {
+                            setInflowStr(outflowStr);
+                            setOutflowStr('');
+                          }
+                        }}
+                        title="Toggle Outflow (−) / Inflow (+)"
+                        className={`h-7 w-7 shrink-0 rounded font-extrabold text-xs border cursor-pointer ${
+                          inflowStr
+                            ? 'bg-[#D7F5E3] border-emerald-300 text-[#116A36]'
+                            : 'bg-white dark:bg-[#0F1219] border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {inflowStr ? '+' : '−'}
+                      </button>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="0.00"
+                        value={inflowStr || outflowStr}
+                        onChange={(e) => {
+                          if (inflowStr) {
+                            setInflowStr(e.target.value);
+                          } else {
+                            setOutflowStr(e.target.value);
+                          }
+                        }}
+                        className="w-full px-2 py-1 rounded bg-white dark:bg-[#0F1219] border border-slate-300 dark:border-slate-600 text-xs text-right tabular-nums outline-none focus:border-[#3B5EDA]"
+                      />
+                    </div>
+                  </td>
+                  <td className="hidden xl:table-cell py-2 px-1.5">
                     <input
                       type="text"
                       inputMode="decimal"
@@ -1370,7 +1526,7 @@ export function TransactionTable({
                       className="w-full px-2 py-1 rounded bg-white dark:bg-[#0F1219] border border-slate-300 dark:border-slate-600 text-xs text-right tabular-nums outline-none focus:border-[#3B5EDA]"
                     />
                   </td>
-                  <td className="py-2 px-1.5">
+                  <td className="hidden xl:table-cell py-2 px-1.5">
                     <input
                       type="text"
                       inputMode="decimal"
@@ -1389,7 +1545,7 @@ export function TransactionTable({
                       type="button"
                       onClick={() => setCleared((v) => !v)}
                       title={cleared ? 'Cleared' : 'Uncleared'}
-                      className={`inline-flex items-center justify-center h-5 w-5 rounded-full text-[10px] font-extrabold cursor-pointer ${
+                      className={`inline-flex items-center justify-center h-6 w-6 rounded-full text-[11px] font-extrabold cursor-pointer ${
                         cleared
                           ? 'bg-[#1EA85C] text-white'
                           : 'border border-slate-400 text-slate-500 bg-white dark:bg-slate-900'
@@ -1482,18 +1638,22 @@ export function TransactionTable({
                             {group.items.length}
                           </span>
                         </button>
-                        <div className="flex items-center gap-1.5 pr-10 tabular-nums">
+                        <div className="flex items-center gap-1.5 pr-[52px] tabular-nums">
                           <span className="text-[10px] uppercase tracking-wider font-semibold text-slate-400">
                             Net
                           </span>
                           <span
-                            className={`font-bold ${
+                            className={`font-bold text-xs ${
                               group.net > 0
                                 ? 'text-[#116A36] dark:text-emerald-400'
-                                : 'text-slate-600 dark:text-slate-300'
+                                : 'text-slate-700 dark:text-slate-200'
                             }`}
                           >
-                            {formatCurrency(group.net, { showSign: group.net > 0 })}
+                            {group.net > 0
+                              ? `+${formatCurrency(group.net)}`
+                              : group.net < 0
+                                ? `−${formatCurrency(Math.abs(group.net))}`
+                                : formatCurrency(0)}
                           </span>
                         </div>
                       </div>
