@@ -210,16 +210,28 @@ export function ScheduledPage({
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Monthly Paychecks
               </div>
-              <div className="text-sm sm:text-base font-extrabold tabular-nums text-[#116A36] dark:text-emerald-400 mt-0.5">
-                +{formatCurrency(monthlyIncome)}
+              <div
+                className={`text-sm sm:text-base font-extrabold tabular-nums mt-0.5 ${
+                  monthlyIncome > 0
+                    ? 'text-[#116A36] dark:text-emerald-400'
+                    : 'text-slate-400 dark:text-slate-500'
+                }`}
+              >
+                {monthlyIncome > 0 ? `+${formatCurrency(monthlyIncome)}` : formatCurrency(0)}
               </div>
             </div>
             <div className="px-3 py-2 rounded-xl bg-[#F7F8FA] dark:bg-[#161B26] border border-slate-200/80 dark:border-slate-800">
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Monthly Bills
               </div>
-              <div className="text-sm sm:text-base font-extrabold tabular-nums text-slate-900 dark:text-white mt-0.5">
-                −{formatCurrency(monthlyBills)}
+              <div
+                className={`text-sm sm:text-base font-extrabold tabular-nums mt-0.5 ${
+                  monthlyBills > 0
+                    ? 'text-slate-900 dark:text-white'
+                    : 'text-slate-400 dark:text-slate-500'
+                }`}
+              >
+                {monthlyBills > 0 ? `−${formatCurrency(monthlyBills)}` : formatCurrency(0)}
               </div>
             </div>
             <div className="px-3 py-2 rounded-xl bg-[#F7F8FA] dark:bg-[#161B26] border border-slate-200/80 dark:border-slate-800">
@@ -228,14 +240,18 @@ export function ScheduledPage({
               </div>
               <div
                 className={`text-sm sm:text-base font-extrabold tabular-nums mt-0.5 ${
-                  monthlyNet >= 0
+                  monthlyNet > 0
                     ? 'text-[#116A36] dark:text-emerald-400'
-                    : 'text-[#B91C1C] dark:text-red-400'
+                    : monthlyNet < 0
+                      ? 'text-[#B91C1C] dark:text-red-400'
+                      : 'text-slate-400 dark:text-slate-500'
                 }`}
               >
-                {monthlyNet >= 0
+                {monthlyNet > 0
                   ? `+${formatCurrency(monthlyNet)}`
-                  : `−${formatCurrency(Math.abs(monthlyNet))}`}
+                  : monthlyNet < 0
+                    ? `−${formatCurrency(Math.abs(monthlyNet))}`
+                    : formatCurrency(0)}
               </div>
             </div>
           </div>
@@ -359,12 +375,12 @@ export function ScheduledPage({
             </div>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {/* Column Header (sm+) */}
-              <div className="hidden sm:grid sm:grid-cols-[minmax(0,1fr)_175px_160px_110px_138px] md:grid-cols-[minmax(0,1fr)_190px_180px_120px_148px] items-center px-4 py-2.5 bg-[#F7F8FA] dark:bg-[#141824] border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">
+              {/* Desktop Column Header (lg+) */}
+              <div className="hidden lg:grid lg:grid-cols-[minmax(200px,1.4fr)_190px_170px_120px_156px] items-center px-4 py-2.5 bg-[#F7F8FA] dark:bg-[#141824] border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">
                 <span>Payee & Account</span>
                 <span>Schedule</span>
                 <span>Category</span>
-                <span className="text-right pr-2">Amount</span>
+                <span className="text-right pr-3">Amount</span>
                 <span className="text-right">Actions</span>
               </div>
 
@@ -379,36 +395,151 @@ export function ScheduledPage({
                       ? 'Paycheck'
                       : 'Scheduled Bill');
 
+                const categoryChip = paycheck ? (
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#D7F5E3] text-[#116A36] dark:bg-emerald-500/20 dark:text-emerald-300 max-w-full">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#1EA85C] shrink-0" />
+                    <span className="truncate">Ready to Assign</span>
+                  </span>
+                ) : transfer ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    <ArrowLeftRight className="w-3 h-3 text-[#3B5EDA]" />
+                    Transfer
+                  </span>
+                ) : item.category_name ? (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200 max-w-full truncate">
+                    {item.category_name}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/20 dark:text-amber-300">
+                    Uncategorized
+                  </span>
+                );
+
+                const avatar = (
+                  <div
+                    className={`h-9 w-9 rounded-full flex items-center justify-center shrink-0 ${
+                      transfer
+                        ? 'bg-slate-100 dark:bg-slate-800 text-[#3B5EDA] dark:text-[#8CA4FF]'
+                        : paycheck
+                          ? 'bg-[#D7F5E3] dark:bg-emerald-500/20 text-[#116A36] dark:text-emerald-300'
+                          : 'bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF]'
+                    }`}
+                  >
+                    {transfer ? (
+                      <ArrowLeftRight className="w-4 h-4" />
+                    ) : paycheck ? (
+                      <ArrowDownLeft className="w-4 h-4" />
+                    ) : (
+                      <CalendarClock className="w-4 h-4" />
+                    )}
+                  </div>
+                );
+
+                const formattedAmt =
+                  item.amount > 0
+                    ? `+${formatCurrency(item.amount)}`
+                    : `−${formatCurrency(Math.abs(item.amount))}`;
+
                 return (
                   <div
                     key={item.id}
                     onClick={() => onEditScheduled(item)}
-                    className={`px-4 py-3 flex flex-col sm:grid sm:grid-cols-[minmax(0,1fr)_175px_160px_110px_138px] md:grid-cols-[minmax(0,1fr)_190px_180px_120px_148px] sm:items-center gap-2 transition cursor-pointer ${
+                    className={`px-4 py-3 transition cursor-pointer ${
                       item.is_due
                         ? 'bg-[#FEF3C7]/45 dark:bg-amber-500/10 hover:bg-[#FEF3C7]/75'
                         : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/35'
                     }`}
                   >
-                    {/* Payee & Account */}
-                    <div className="flex items-center justify-between sm:justify-start gap-2.5 min-w-0">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div
-                          className={`h-8 w-8 rounded-full flex items-center justify-center shrink-0 ${
-                            transfer
-                              ? 'bg-slate-100 dark:bg-slate-800 text-[#3B5EDA] dark:text-[#8CA4FF]'
-                              : paycheck
-                                ? 'bg-[#D7F5E3] dark:bg-emerald-500/20 text-[#116A36] dark:text-emerald-300'
-                                : 'bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF]'
+                    {/* Roomy iPad & Mobile 2-line Card Row (< lg) */}
+                    <div className="lg:hidden flex items-center justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0 flex-1">
+                        {avatar}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-[14px] text-slate-900 dark:text-slate-100 truncate">
+                              {title}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${
+                                item.is_due
+                                  ? 'bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/25 dark:text-amber-300'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {item.is_due ? 'Due Now' : formatDateShort(item.next_date)}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100/90 dark:bg-slate-800 text-slate-500 dark:text-slate-400 shrink-0">
+                              {formatFrequency(item.frequency, true)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => handleToggleAutoPost(e, item)}
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold transition cursor-pointer shrink-0 ${
+                                item.auto_post === 1
+                                  ? 'bg-[#EEF2FF] dark:bg-indigo-500/25 text-[#3B5EDA] dark:text-[#8CA4FF]'
+                                  : 'bg-slate-100/70 dark:bg-slate-800/70 text-slate-400 hover:text-slate-600'
+                              }`}
+                            >
+                              <Zap className="w-2.5 h-2.5" />
+                              {item.auto_post === 1 ? 'Auto' : 'Manual'}
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                            <span className="font-medium text-slate-600 dark:text-slate-300 truncate">
+                              {item.account_name}
+                            </span>
+                            {categoryChip}
+                            {item.memo && (
+                              <span className="text-slate-400 truncate max-w-[180px]">
+                                · {item.memo}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1.5 sm:gap-2.5 shrink-0">
+                        <span
+                          className={`text-[15px] font-extrabold tabular-nums ${
+                            item.amount > 0
+                              ? 'text-[#116A36] dark:text-emerald-400'
+                              : 'text-slate-900 dark:text-slate-100'
                           }`}
                         >
-                          {transfer ? (
-                            <ArrowLeftRight className="w-4 h-4" />
-                          ) : paycheck ? (
-                            <ArrowDownLeft className="w-4 h-4" />
-                          ) : (
-                            <CalendarClock className="w-4 h-4" />
-                          )}
+                          {formattedAmt}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={busyId === item.id}
+                            onClick={(e) => handleApprove(e, item)}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer disabled:opacity-50 ${
+                              item.is_due
+                                ? 'bg-[#1EA85C] hover:bg-[#178F4D] text-white'
+                                : 'bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF] hover:brightness-95'
+                            }`}
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{item.is_due ? 'Approve' : 'Enter'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === item.id}
+                            onClick={(e) => handleSkip(e, item)}
+                            title="Skip this occurrence"
+                            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                          >
+                            <SkipForward className="w-3.5 h-3.5" />
+                          </button>
                         </div>
+                      </div>
+                    </div>
+
+                    {/* Wide Desktop 5-Column Grid (lg+) */}
+                    <div className="hidden lg:grid lg:grid-cols-[minmax(200px,1.4fr)_190px_170px_120px_156px] items-center gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                        {avatar}
                         <div className="min-w-0">
                           <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
                             {title}
@@ -420,134 +551,95 @@ export function ScheduledPage({
                         </div>
                       </div>
 
-                      {/* Phone right amount */}
-                      <span
-                        className={`sm:hidden text-sm font-bold tabular-nums shrink-0 ${
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
+                            item.is_due
+                              ? 'bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/25 dark:text-amber-300'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {item.is_due ? 'Due Now' : formatDateShort(item.next_date)}
+                        </span>
+                        <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100/90 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+                          {formatFrequency(item.frequency, true)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => handleToggleAutoPost(e, item)}
+                          title={
+                            item.auto_post === 1
+                              ? 'Auto-enter ON — click to require approval'
+                              : 'Auto-enter OFF — click to auto-enter on due date'
+                          }
+                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold transition cursor-pointer ${
+                            item.auto_post === 1
+                              ? 'bg-[#EEF2FF] dark:bg-indigo-500/25 text-[#3B5EDA] dark:text-[#8CA4FF]'
+                              : 'bg-slate-100/70 dark:bg-slate-800/70 text-slate-400 hover:text-slate-600'
+                          }`}
+                        >
+                          <Zap className="w-2.5 h-2.5" />
+                          {item.auto_post === 1 ? 'Auto' : 'Manual'}
+                        </button>
+                      </div>
+
+                      <div className="min-w-0">{categoryChip}</div>
+
+                      <div
+                        className={`text-right pr-3 text-sm font-bold tabular-nums ${
                           item.amount > 0
                             ? 'text-[#116A36] dark:text-emerald-400'
                             : 'text-slate-900 dark:text-slate-100'
                         }`}
                       >
-                        {item.amount > 0
-                          ? `+${formatCurrency(item.amount)}`
-                          : `−${formatCurrency(Math.abs(item.amount))}`}
-                      </span>
-                    </div>
+                        {formattedAmt}
+                      </div>
 
-                    {/* Schedule (Date + Frequency + 1-tap Auto toggle) */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
-                          item.is_due
-                            ? 'bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/25 dark:text-amber-300'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        {item.is_due ? 'Due Now' : formatDateShort(item.next_date)}
-                      </span>
-                      <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100/90 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-                        {formatFrequency(item.frequency, true)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => handleToggleAutoPost(e, item)}
-                        title={
-                          item.auto_post === 1
-                            ? 'Auto-enter ON — click to require approval'
-                            : 'Auto-enter OFF — click to auto-enter on due date'
-                        }
-                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold transition cursor-pointer ${
-                          item.auto_post === 1
-                            ? 'bg-[#EEF2FF] dark:bg-indigo-500/25 text-[#3B5EDA] dark:text-[#8CA4FF]'
-                            : 'bg-slate-100/70 dark:bg-slate-800/70 text-slate-400 hover:text-slate-600'
-                        }`}
-                      >
-                        <Zap className="w-2.5 h-2.5" />
-                        {item.auto_post === 1 ? 'Auto' : 'Manual'}
-                      </button>
-                    </div>
-
-                    {/* Category */}
-                    <div className="min-w-0">
-                      {paycheck ? (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#D7F5E3] text-[#116A36] dark:bg-emerald-500/20 dark:text-emerald-300 max-w-full">
-                          <span className="h-1.5 w-1.5 rounded-full bg-[#1EA85C] shrink-0" />
-                          <span className="truncate">Ready to Assign</span>
-                        </span>
-                      ) : transfer ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                          <ArrowLeftRight className="w-3 h-3 text-[#3B5EDA]" />
-                          Transfer
-                        </span>
-                      ) : item.category_name ? (
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200 max-w-full truncate">
-                          {item.category_name}
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/20 dark:text-amber-300">
-                          Uncategorized
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Amount (sm+) */}
-                    <div
-                      className={`hidden sm:block text-right pr-2 text-sm font-bold tabular-nums ${
-                        item.amount > 0
-                          ? 'text-[#116A36] dark:text-emerald-400'
-                          : 'text-slate-900 dark:text-slate-100'
-                      }`}
-                    >
-                      {item.amount > 0
-                        ? `+${formatCurrency(item.amount)}`
-                        : `−${formatCurrency(Math.abs(item.amount))}`}
-                    </div>
-
-                    {/* Actions */}
-                    <div className="flex items-center justify-end gap-1">
-                      <button
-                        type="button"
-                        disabled={busyId === item.id}
-                        onClick={(e) => handleApprove(e, item)}
-                        title={item.is_due ? 'Approve & Enter' : 'Enter Now Early'}
-                        className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition cursor-pointer disabled:opacity-50 ${
-                          item.is_due
-                            ? 'bg-[#1EA85C] hover:bg-[#178F4D] text-white'
-                            : 'bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF] hover:brightness-95'
-                        }`}
-                      >
-                        <Check className="w-3 h-3" />
-                        <span>{item.is_due ? 'Approve' : 'Enter'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === item.id}
-                        onClick={(e) => handleSkip(e, item)}
-                        title="Skip this occurrence"
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        <SkipForward className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onEditScheduled(item);
-                        }}
-                        title="Edit"
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === item.id}
-                        onClick={(e) => handleDelete(e, item)}
-                        title="Delete"
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          disabled={busyId === item.id}
+                          onClick={(e) => handleApprove(e, item)}
+                          title={item.is_due ? 'Approve & Enter' : 'Enter Now Early'}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition cursor-pointer disabled:opacity-50 ${
+                            item.is_due
+                              ? 'bg-[#1EA85C] hover:bg-[#178F4D] text-white'
+                              : 'bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF] hover:brightness-95'
+                          }`}
+                        >
+                          <Check className="w-3 h-3" />
+                          <span>{item.is_due ? 'Approve' : 'Enter'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === item.id}
+                          onClick={(e) => handleSkip(e, item)}
+                          title="Skip this occurrence"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <SkipForward className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onEditScheduled(item);
+                          }}
+                          title="Edit"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === item.id}
+                          onClick={(e) => handleDelete(e, item)}
+                          title="Delete"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
