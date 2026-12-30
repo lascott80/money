@@ -3099,7 +3099,8 @@ export function BudgetPage({
       <ResponsiveModal
         opened={moveModal.opened}
         title="Move Money"
-        maxWidthClass="md:max-w-sm"
+        maxWidthClass="sm:max-w-sm"
+        alignTop
         onClose={() => setMoveModal((m) => ({ ...m, opened: false }))}
       >
         <form onSubmit={executeMoveMoney} className="p-5 space-y-4">
@@ -3253,10 +3254,20 @@ export function BudgetPage({
       <ResponsiveModal
         opened={groupModal.opened}
         title={groupModal.group ? 'Edit Category Group' : 'New Category Group'}
-        maxWidthClass="md:max-w-md"
+        maxWidthClass="sm:max-w-md"
+        alignTop
         onClose={() => setGroupModal({ opened: false, group: null })}
+        headerRight={
+          <button
+            type="submit"
+            form="group-edit-form"
+            className="px-3 py-1 rounded-lg bg-[#3B5EDA] hover:bg-[#4E6FF0] text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+          >
+            <Check className="w-3.5 h-3.5" /> Save
+          </button>
+        }
       >
-        <form onSubmit={saveGroup} className="p-5 space-y-4">
+        <form id="group-edit-form" onSubmit={saveGroup} className="p-5 space-y-4">
           <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
               Group Name
@@ -3322,18 +3333,27 @@ export function BudgetPage({
                 />
               </div>
 
-              <label className="flex items-center justify-between gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer">
+              <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
                 <div>
                   <div className="text-xs font-semibold">Sinking Fund Rollover</div>
                   <div className="text-[11px] text-slate-400">Carry unspent group balance across months</div>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={groupRollover}
-                  onChange={(e) => setGroupRollover(e.target.checked)}
-                  className="h-4 w-4 accent-[#3B5EDA] cursor-pointer"
-                />
-              </label>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={groupRollover}
+                  onClick={() => setGroupRollover((v) => !v)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    groupRollover ? 'bg-[#3B5EDA]' : 'bg-slate-200 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                      groupRollover ? 'translate-x-[22px]' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+              </div>
             </>
           )}
 
@@ -3385,10 +3405,20 @@ export function BudgetPage({
       <ResponsiveModal
         opened={catModal.opened}
         title={catModal.category ? 'Edit Category' : 'New Category'}
-        maxWidthClass="md:max-w-md"
+        maxWidthClass="sm:max-w-md"
+        alignTop
         onClose={() => setCatModal({ opened: false, groupId: 0, category: null })}
+        headerRight={
+          <button
+            type="submit"
+            form="cat-edit-form"
+            className="px-3 py-1 rounded-lg bg-[#3B5EDA] hover:bg-[#4E6FF0] text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+          >
+            <Check className="w-3.5 h-3.5" /> Save
+          </button>
+        }
       >
-        <form onSubmit={saveCategory} className="p-5 space-y-4">
+        <form id="cat-edit-form" onSubmit={saveCategory} className="p-5 space-y-4">
           <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
               Category Name
@@ -3436,18 +3466,27 @@ export function BudgetPage({
             />
           </div>
 
-          <label className="flex items-center justify-between gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer">
+          <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
             <div>
               <div className="text-xs font-semibold">Sinking Fund Rollover</div>
               <div className="text-[11px] text-slate-400">Carry unspent balance across months</div>
             </div>
-            <input
-              type="checkbox"
-              checked={catRollover}
-              onChange={(e) => setCatRollover(e.target.checked)}
-              className="h-4 w-4 accent-[#3B5EDA] cursor-pointer"
-            />
-          </label>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={catRollover}
+              onClick={() => setCatRollover((v) => !v)}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                catRollover ? 'bg-[#3B5EDA]' : 'bg-slate-200 dark:bg-slate-700'
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                  catRollover ? 'translate-x-[22px]' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
 
           <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">

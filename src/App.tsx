@@ -293,7 +293,15 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'reports' && <ReportsPage refreshKey={refreshKey} />}
+            {activeTab === 'reports' && (
+              <ReportsPage
+                refreshKey={refreshKey}
+                onFilterCategory={(catId) => {
+                  setFilterCatId(catId);
+                  navigate('transactions');
+                }}
+              />
+            )}
 
             {activeTab === 'settings' && <SettingsPage onOpenPayees={() => navigate('payees')} />}
           </Layout>

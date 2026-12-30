@@ -61,7 +61,7 @@ export function UndoProvider({ children }: { children: React.ReactNode }) {
     <UndoContext.Provider value={{ showToast }}>
       {children}
       {toast && (
-        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[60] px-4 w-full max-w-md pointer-events-none">
+        <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-[60] px-4 w-full max-w-md pointer-events-none">
           <div className="pointer-events-auto flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-[#1E2952] dark:bg-slate-800 text-white shadow-xl border border-white/10 text-xs font-medium">
             <span className="truncate">{toast.message}</span>
             <div className="flex items-center gap-1.5 shrink-0">

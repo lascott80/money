@@ -1,23 +1,30 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  List,
-  ListItem,
-  Block,
-  BlockTitle,
-  Button,
-  Segmented,
-  SegmentedButton,
-} from 'konsta/react';
-import { Download, Database, UserPlus, LogOut, Trash2, Shield, Store } from 'lucide-react';
+  Download,
+  Database,
+  UserPlus,
+  LogOut,
+  Trash2,
+  Shield,
+  Store,
+  Sun,
+  Moon,
+  Monitor,
+  KeyRound,
+  ChevronRight,
+  Check,
+} from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { useTheme, type ThemeMode } from '../context/ThemeContext';
+import { useUndo } from '../context/UndoContext';
 import type { User } from '../lib/types';
 import { ResponsiveModal } from '../components/ResponsiveModal';
 
 export function SettingsPage({ onOpenPayees }: { onOpenPayees?: () => void }) {
   const { user, logout } = useAuth();
   const { mode, setMode } = useTheme();
+  const { showToast } = useUndo();
   const [users, setUsers] = useState<User[]>([]);
 
   // Add user modal
@@ -58,6 +65,7 @@ export function SettingsPage({ onOpenPayees }: { onOpenPayees?: () => void }) {
       setNewDisplayName('');
       setNewPassword('');
       setNewRole('member');
+      showToast(`Added household member "${newDisplayName || newUsername}"`);
       await loadUsers();
     } catch (err) {
       setUserError(err instanceof Error ? err.message : 'Failed to create user');
@@ -67,6 +75,7 @@ export function SettingsPage({ onOpenPayees }: { onOpenPayees?: () => void }) {
   const handleDeleteUser = async (u: User) => {
     if (!window.confirm(`Remove household member "${u.display_name}"?`)) return;
     await api.del(`/api/users/${u.id}`);
+    showToast(`Removed "${u.display_name}"`);
     await loadUsers();
   };
 
@@ -81,145 +90,286 @@ export function SettingsPage({ onOpenPayees }: { onOpenPayees?: () => void }) {
       setPwOpen(false);
       setCurrentPw('');
       setNextPw('');
+      showToast('Password updated');
     } catch (err) {
       setPwMsg(err instanceof Error ? err.message : 'Failed to update password');
     }
   };
 
+  const themeOptions: Array<{ id: ThemeMode; label: string; icon: React.ReactNode }> = [
+    { id: 'system', label: 'System', icon: <Monitor className="w-3.5 h-3.5" /> },
+    { id: 'light', label: 'Light', icon: <Sun className="w-3.5 h-3.5" /> },
+    { id: 'dark', label: 'Dark', icon: <Moon className="w-3.5 h-3.5" /> },
+  ];
+
+  const userInitial = (user?.display_name?.[0] || user?.username?.[0] || '?').toUpperCase();
+
   return (
-    <div className="min-h-full bg-[#F7F8FA] dark:bg-[#131722] py-5 md:py-6">
-      <div className="max-w-3xl mx-auto">
-        <div className="px-4 md:px-6 mb-2">
-          <h1 className="text-xl md:text-2xl font-bold tracking-tight">Settings</h1>
+    <div className="flex flex-col h-full min-h-0 bg-[#F7F8FA] dark:bg-[#111520]">
+      <header className="shrink-0 bg-white dark:bg-[#0F1219] border-b border-slate-200 dark:border-slate-800 px-4 md:px-6 py-3.5">
+        <div className="max-w-3xl mx-auto">
+          <h1 className="text-lg md:text-xl font-bold tracking-tight">Settings</h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Appearance, household access, payees, and backups
+          </p>
         </div>
+      </header>
 
-        {/* Appearance */}
-        <BlockTitle>Appearance</BlockTitle>
-        <Block>
-          <Segmented strong rounded>
-            {(['system', 'light', 'dark'] as ThemeMode[]).map((t) => (
-              <SegmentedButton key={t} active={mode === t} onClick={() => setMode(t)}>
-                {t.charAt(0).toUpperCase() + t.slice(1)}
-              </SegmentedButton>
-            ))}
-          </Segmented>
-        </Block>
+      <div className="flex-1 overflow-y-auto px-4 md:px-6 py-5">
+        <div className="max-w-3xl mx-auto space-y-5">
+          {/* Appearance Card */}
+          <section className="rounded-2xl bg-white dark:bg-[#161B26] border border-slate-200/90 dark:border-slate-800 shadow-2xs p-4 sm:p-5 space-y-3">
+            <div>
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">Appearance</h2>
+              <p className="text-xs text-slate-500 mt-0.5">Choose how Money looks on this device</p>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-900">
+              {themeOptions.map((opt) => {
+                const active = mode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setMode(opt.id)}
+                    className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                      active
+                        ? 'bg-white dark:bg-[#1E263B] text-[#1E2952] dark:text-white shadow-2xs'
+                        : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.icon}
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
 
-        {/* Account & Security */}
-        <BlockTitle>Your Account</BlockTitle>
-        <List strongIos insetIos>
-          <ListItem
-            title={user?.display_name}
-            subtitle={`@${user?.username} · ${user?.role === 'admin' ? 'Household Admin' : 'Member'}`}
-          />
-          <ListItem
-            link
-            title="Change Password"
-            onClick={() => {
-              setPwMsg('');
-              setPwOpen(true);
-            }}
-          />
-        </List>
-
-        {/* Household Members */}
-        <div className="flex items-center justify-between pr-4">
-          <BlockTitle>Household Members</BlockTitle>
-          {user?.role === 'admin' && (
-            <button
-              onClick={() => {
-                setUserError('');
-                setAddUserOpen(true);
-              }}
-              className="text-xs font-bold text-[#3B5EDA] dark:text-[#7A94FF] flex items-center gap-1 mt-4 cursor-pointer"
-            >
-              <UserPlus className="w-3.5 h-3.5" /> Add Member
-            </button>
-          )}
-        </div>
-        <List strongIos insetIos>
-          {users.map((u) => (
-            <ListItem
-              key={u.id}
-              title={u.display_name}
-              subtitle={`@${u.username}`}
-              after={
-                <div className="flex items-center gap-2">
-                  {u.role === 'admin' && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#3B5EDA]/12 text-[#3B5EDA] dark:text-[#8CA4FF] text-xs font-semibold">
-                      <Shield className="w-3 h-3" /> Admin
-                    </span>
-                  )}
-                  {user?.role === 'admin' && u.id !== user.id && (
-                    <button
-                      onClick={() => handleDeleteUser(u)}
-                      className="p-1.5 text-slate-400 hover:text-red-500 cursor-pointer"
-                      title="Remove user"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
+          {/* Your Account Card */}
+          <section className="rounded-2xl bg-white dark:bg-[#161B26] border border-slate-200/90 dark:border-slate-800 shadow-2xs overflow-hidden">
+            <div className="px-4 sm:px-5 py-3 bg-[#F4F6FA] dark:bg-[#1A2030] border-b border-slate-200/80 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Your Account
+            </div>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              <div className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="h-10 w-10 rounded-full bg-[#3B5EDA] text-white font-extrabold text-sm flex items-center justify-center shrink-0">
+                    {userInitial}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                      {user?.display_name}
+                    </div>
+                    <div className="text-xs text-slate-500 truncate">
+                      @{user?.username} · {user?.role === 'admin' ? 'Household Admin' : 'Member'}
+                    </div>
+                  </div>
                 </div>
-              }
-            />
-          ))}
-        </List>
+                {user?.role === 'admin' && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF] text-[11px] font-bold shrink-0">
+                    <Shield className="w-3 h-3" /> Admin
+                  </span>
+                )}
+              </div>
 
-        {/* Exports & Backups */}
-        <BlockTitle>Data & Management</BlockTitle>
-        <List strongIos insetIos>
-          {onOpenPayees && (
-            <ListItem
-              link
-              title="Manage Payees"
-              subtitle="Rename, set default categories, or merge & replace payees"
-              media={<Store className="w-5 h-5 text-[#3B5EDA]" />}
-              onClick={onOpenPayees}
-            />
-          )}
-          <ListItem
-            link
-            title="Export Transactions (CSV)"
-            subtitle="Download all transactions (including split lines) for spreadsheets"
-            media={<Download className="w-5 h-5 text-[#3B5EDA]" />}
-            onClick={() => {
-              window.location.href = '/api/export/csv';
-            }}
-          />
-          {user?.role === 'admin' && (
-            <ListItem
-              link
-              title="Download SQLite Backup (.db)"
-              subtitle="Full consistent snapshot of your Money database (Admin only)"
-              media={<Database className="w-5 h-5 text-[#1EA85C]" />}
-              onClick={() => {
-                window.location.href = '/api/export/backup';
-              }}
-            />
-          )}
-        </List>
+              <button
+                type="button"
+                onClick={() => {
+                  setPwMsg('');
+                  setPwOpen(true);
+                }}
+                className="w-full px-4 sm:px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="h-8 w-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center">
+                    <KeyRound className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                      Change Password
+                    </div>
+                    <div className="text-xs text-slate-400">Update your login credentials</div>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+            </div>
+          </section>
 
-        <Block className="pt-2">
-          <Button
-            large
-            outline
-            rounded
-            colors={{ textIos: 'text-red-500', outlineBorderIos: 'border-red-500' }}
-            onClick={logout}
-          >
-            <LogOut className="w-4 h-4 mr-2" /> Sign Out
-          </Button>
-        </Block>
+          {/* Household Members Card */}
+          <section className="rounded-2xl bg-white dark:bg-[#161B26] border border-slate-200/90 dark:border-slate-800 shadow-2xs overflow-hidden">
+            <div className="px-4 sm:px-5 py-3 bg-[#F4F6FA] dark:bg-[#1A2030] border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Household Members ({users.length})
+              </span>
+              {user?.role === 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUserError('');
+                    setAddUserOpen(true);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF] text-xs font-bold flex items-center gap-1 hover:brightness-95 transition cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" /> Add Member
+                </button>
+              )}
+            </div>
+
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {users.map((u) => {
+                const initial = (u.display_name?.[0] || u.username?.[0] || '?').toUpperCase();
+                return (
+                  <div
+                    key={u.id}
+                    className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="h-8 w-8 rounded-full bg-slate-200/90 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center shrink-0">
+                        {initial}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
+                          {u.display_name}
+                        </div>
+                        <div className="text-xs text-slate-400 truncate">@{u.username}</div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {u.role === 'admin' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#3B5EDA]/12 text-[#3B5EDA] dark:text-[#8CA4FF] text-[11px] font-semibold">
+                          <Shield className="w-3 h-3" /> Admin
+                        </span>
+                      )}
+                      {user?.role === 'admin' && u.id !== user.id && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteUser(u)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition cursor-pointer"
+                          title="Remove user"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Data & Management Card */}
+          <section className="rounded-2xl bg-white dark:bg-[#161B26] border border-slate-200/90 dark:border-slate-800 shadow-2xs overflow-hidden">
+            <div className="px-4 sm:px-5 py-3 bg-[#F4F6FA] dark:bg-[#1A2030] border-b border-slate-200/80 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Data & Management
+            </div>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {onOpenPayees && (
+                <button
+                  type="button"
+                  onClick={onOpenPayees}
+                  className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="h-9 w-9 rounded-xl bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#3B5EDA] dark:text-[#8CA4FF] flex items-center justify-center shrink-0">
+                      <Store className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Manage Payees
+                      </div>
+                      <div className="text-xs text-slate-400 truncate">
+                        Rename, set default categories, or merge & replace duplicates
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.href = '/api/export/csv';
+                }}
+                className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="h-9 w-9 rounded-xl bg-[#EEF2FF] dark:bg-indigo-500/15 text-[#3B5EDA] dark:text-[#8CA4FF] flex items-center justify-center shrink-0">
+                    <Download className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Export Transactions (CSV)
+                    </div>
+                    <div className="text-xs text-slate-400 truncate">
+                      Download all transactions (including split lines) for spreadsheets
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+
+              {user?.role === 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.location.href = '/api/export/backup';
+                  }}
+                  className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="h-9 w-9 rounded-xl bg-[#D7F5E3] dark:bg-emerald-500/15 text-[#116A36] dark:text-emerald-400 flex items-center justify-center shrink-0">
+                      <Database className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Download SQLite Backup (.db)
+                      </div>
+                      <div className="text-xs text-slate-400 truncate">
+                        Full consistent snapshot of your Money database (Admin only)
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+              )}
+            </div>
+          </section>
+
+          {/* Sign Out */}
+          <div className="pt-1 pb-4">
+            <button
+              type="button"
+              onClick={logout}
+              className="w-full py-3 px-4 rounded-2xl bg-white dark:bg-[#161B26] border border-red-200 dark:border-red-900/60 hover:bg-red-50 dark:hover:bg-red-500/10 text-[#B91C1C] dark:text-red-400 text-sm font-bold flex items-center justify-center gap-2 shadow-2xs transition cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              Sign Out
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Add Household Member Modal */}
       <ResponsiveModal
         opened={addUserOpen}
         title="Add Household Member"
-        maxWidthClass="md:max-w-sm"
+        maxWidthClass="sm:max-w-sm"
+        alignTop
         onClose={() => setAddUserOpen(false)}
+        headerRight={
+          <button
+            type="submit"
+            form="add-user-form"
+            className="px-3 py-1 rounded-lg bg-[#3B5EDA] hover:bg-[#4E6FF0] text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+          >
+            <Check className="w-3.5 h-3.5" /> Create
+          </button>
+        }
       >
-        <form onSubmit={handleCreateUser} className="p-5 space-y-4">
+        <form id="add-user-form" onSubmit={handleCreateUser} className="p-5 space-y-4">
           {userError && (
             <div className="p-3 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-semibold">
               {userError}
@@ -297,10 +447,20 @@ export function SettingsPage({ onOpenPayees }: { onOpenPayees?: () => void }) {
       <ResponsiveModal
         opened={pwOpen}
         title="Change Password"
-        maxWidthClass="md:max-w-sm"
+        maxWidthClass="sm:max-w-sm"
+        alignTop
         onClose={() => setPwOpen(false)}
+        headerRight={
+          <button
+            type="submit"
+            form="change-pw-form"
+            className="px-3 py-1 rounded-lg bg-[#3B5EDA] hover:bg-[#4E6FF0] text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+          >
+            <Check className="w-3.5 h-3.5" /> Save
+          </button>
+        }
       >
-        <form onSubmit={handleChangePassword} className="p-5 space-y-4">
+        <form id="change-pw-form" onSubmit={handleChangePassword} className="p-5 space-y-4">
           {pwMsg && (
             <div className="p-3 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-semibold">
               {pwMsg}

@@ -481,18 +481,27 @@ export function TransactionsPage({
                   </select>
                 </div>
 
-                <label className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 cursor-pointer">
+                <div className="flex items-center justify-between pt-2.5 border-t border-slate-100 dark:border-slate-800">
                   <span className="flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-300">
                     <EyeOff className="w-3.5 h-3.5 text-slate-400" />
                     Hide Reconciled
                   </span>
-                  <input
-                    type="checkbox"
-                    checked={hideReconciled}
-                    onChange={toggleHideReconciled}
-                    className="h-3.5 w-3.5 accent-[#3B5EDA] cursor-pointer"
-                  />
-                </label>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={hideReconciled}
+                    onClick={toggleHideReconciled}
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                      hideReconciled ? 'bg-[#3B5EDA]' : 'bg-slate-200 dark:bg-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                        hideReconciled ? 'translate-x-[18px]' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
                   <button

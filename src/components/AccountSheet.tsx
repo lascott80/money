@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Check } from 'lucide-react';
 import { api } from '../lib/api';
 import { evaluateCurrencyExpression, getTodayISO } from '../lib/format';
 import type { Account, AccountType } from '../lib/types';
@@ -123,10 +124,22 @@ export function AccountSheet({ opened, account, onClose, onSaved }: AccountSheet
     <ResponsiveModal
       opened={opened}
       title={account ? 'Edit Account' : 'Add Account'}
-      maxWidthClass="md:max-w-md"
+      maxWidthClass="sm:max-w-md"
+      alignTop
       onClose={onClose}
+      headerRight={
+        <button
+          type="submit"
+          form="account-sheet-form"
+          disabled={saving}
+          className="px-3 py-1 rounded-lg bg-[#3B5EDA] hover:bg-[#4E6FF0] text-white text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-60"
+        >
+          <Check className="w-3.5 h-3.5" />
+          <span>{saving ? 'Saving...' : 'Save'}</span>
+        </button>
+      }
     >
-      <form onSubmit={handleSubmit} className="p-5 space-y-4">
+      <form id="account-sheet-form" onSubmit={handleSubmit} className="p-5 space-y-4">
         {error && (
           <div className="p-3 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-semibold">
             {error}
@@ -164,20 +177,31 @@ export function AccountSheet({ opened, account, onClose, onSaved }: AccountSheet
           </select>
         </div>
 
-        <label className="flex items-center justify-between gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer">
+        <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
           <div>
-            <div className="text-xs font-semibold">On-Budget Account</div>
+            <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+              On-Budget Account
+            </div>
             <div className="text-[11px] text-slate-400">
               {onBudget ? 'Included in monthly budget & spending' : 'Tracking only (Net Worth)'}
             </div>
           </div>
-          <input
-            type="checkbox"
-            checked={onBudget}
-            onChange={(e) => setOnBudget(e.target.checked)}
-            className="h-4 w-4 accent-[#3B5EDA] cursor-pointer"
-          />
-        </label>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={onBudget}
+            onClick={() => setOnBudget((v) => !v)}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+              onBudget ? 'bg-[#3B5EDA]' : 'bg-slate-200 dark:bg-slate-700'
+            }`}
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                onBudget ? 'translate-x-[22px]' : 'translate-x-0.5'
+              }`}
+            />
+          </button>
+        </div>
 
         {!account && (
           <div>
