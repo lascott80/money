@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, Flag } from 'lucide-react';
+import { Plus, Trash2, Flag, Check, Lock, Split } from 'lucide-react';
 import { api } from '../lib/api';
 import {
   centsToInputString,
@@ -16,9 +16,19 @@ import {
   type Transaction,
 } from '../lib/types';
 import { ResponsiveModal } from './ResponsiveModal';
+import { BudgetKeypad } from './BudgetKeypad';
 import { CategoryCombobox } from './CategoryCombobox';
 import { PayeeCombobox } from './PayeeCombobox';
 import { useUndo } from '../context/UndoContext';
+
+function getYesterdayISO(): string {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
 interface TransactionSheetProps {
   opened: boolean;
@@ -75,10 +85,21 @@ export function TransactionSheet({
   const [splits, setSplits] = useState<SplitDraft[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [keypadOpen, setKeypadOpen] = useState(false);
+  const [keypadFresh, setKeypadFresh] = useState(true);
+
+  const shouldUseTouchKeypad = () =>
+    typeof window !== 'undefined' &&
+    (window.innerWidth < 1280 || window.matchMedia('(pointer: coarse)').matches);
 
   useEffect(() => {
-    if (!opened) return;
+    if (!opened) {
+      setKeypadOpen(false);
+      return;
+    }
     setError('');
+    setKeypadOpen(false);
+    setKeypadFresh(true);
     if (transaction) {
       const isTransfer = Boolean(transaction.transfer_account_id);
       setMode(isTransfer ? 'transfer' : transaction.is_income || transaction.amount > 0 ? 'income' : 'expense');
@@ -293,107 +314,257 @@ export function TransactionSheet({
     }
   };
 
+  const handleKeypadKey = (token: string) => {
+    if (token === 'clear') {
+      setAmountStr('');
+      setKeypadFresh(false);
+      return;
+    }
+    if (token === 'backspace') {
+      setKeypadFresh(false);
+      setAmountStr((prev) => prev.slice(0, -1));
+      return;
+    }
+    if (token === '+' || token === '-') {
+      setKeypadFresh(false);
+      setAmountStr((prev) => {
+        const trimmed = prev.trim();
+        if (!trimmed) return '';
+        if (trimmed.endsWith('+') || trimmed.endsWith('-')) return `${trimmed.slice(0, -1)}${token}`;
+        return `${trimmed}${token}`;
+      });
+      return;
+    }
+    setAmountStr((prev) => {
+      const base = keypadFresh ? '' : prev;
+      const parts = base.split(/[+-]/);
+      const currentSegment = parts[parts.length - 1] ?? '';
+
+      if (token === '.') {
+        if (currentSegment.includes('.')) return base;
+        return currentSegment === '' ? `${base}0.` : `${base}.`;
+      }
+
+      const dotIdx = currentSegment.indexOf('.');
+      if (dotIdx !== -1) {
+        const decimals = currentSegment.length - dotIdx - 1;
+        if (decimals >= 2) return base;
+        if (token === '00') {
+          return decimals === 1 ? `${base}0` : `${base}00`;
+        }
+      }
+
+      if (currentSegment === '0' && (token === '0' || token === '00')) return base;
+      if (currentSegment === '' && token === '00') return base;
+      return `${base}${token}`;
+    });
+    setKeypadFresh(false);
+  };
+
+  const todayISO = getTodayISO();
+  const yesterdayISO = getYesterdayISO();
+
   return (
-    <ResponsiveModal
-      opened={opened}
-      title={transaction ? 'Edit Transaction' : 'New Transaction'}
-      maxWidthClass="md:max-w-lg"
-      onClose={onClose}
-    >
-      <form onSubmit={handleSubmit} className="p-5 space-y-4">
-        {/* Mode Segmented Toggle */}
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900">
-          {(['expense', 'income', 'transfer'] as const).map((m) => {
-            const disabled = m === 'transfer' && Boolean(transaction && !transaction.transfer_account_id);
-            const active = mode === m;
-            return (
-              <button
-                key={m}
-                type="button"
-                disabled={disabled}
-                onClick={() => {
-                  setMode(m);
-                  if (m === 'transfer') setIsSplit(false);
-                }}
-                className={`py-1.5 rounded-lg text-xs font-bold capitalize transition cursor-pointer disabled:opacity-40 ${
-                  active
-                    ? m === 'income'
-                      ? 'bg-[#1EA85C] text-white shadow-2xs'
-                      : m === 'expense'
-                        ? 'bg-[#1E2952] dark:bg-[#4E60FF] text-white shadow-2xs'
-                        : 'bg-[#3B5EDA] text-white shadow-2xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+    <>
+      <ResponsiveModal
+        opened={opened}
+        title={transaction ? 'Edit Transaction' : 'New Transaction'}
+        maxWidthClass="sm:max-w-lg"
+        alignTop
+        onClose={() => {
+          setKeypadOpen(false);
+          onClose();
+        }}
+        headerRight={
+          <button
+            type="submit"
+            form="tx-sheet-form"
+            disabled={saving}
+            className="px-3 py-1 rounded-lg bg-[#3B5EDA] hover:bg-[#4E6FF0] text-white text-xs font-bold flex items-center gap-1 shadow-xs transition cursor-pointer disabled:opacity-60"
+          >
+            <Check className="w-3.5 h-3.5" />
+            <span>{saving ? 'Saving...' : 'Save'}</span>
+          </button>
+        }
+      >
+        <form
+          id="tx-sheet-form"
+          onSubmit={handleSubmit}
+          className={`p-4 sm:p-5 space-y-3.5 ${keypadOpen ? 'pb-60' : ''}`}
+        >
+          {/* Mode Segmented Toggle */}
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900">
+            {(['expense', 'income', 'transfer'] as const).map((m) => {
+              const disabled = m === 'transfer' && Boolean(transaction && !transaction.transfer_account_id);
+              const active = mode === m;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => {
+                    setMode(m);
+                    if (m === 'transfer') setIsSplit(false);
+                  }}
+                  className={`py-1.5 rounded-lg text-xs font-bold capitalize transition cursor-pointer disabled:opacity-40 ${
+                    active
+                      ? m === 'income'
+                        ? 'bg-[#1EA85C] text-white shadow-2xs'
+                        : m === 'expense'
+                          ? 'bg-[#1E2952] dark:bg-[#4E60FF] text-white shadow-2xs'
+                          : 'bg-[#3B5EDA] text-white shadow-2xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {m}
+                </button>
+              );
+            })}
+          </div>
+
+          {error && (
+            <div className="p-2.5 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-semibold">
+              {error}
+            </div>
+          )}
+
+          {/* Hero Amount Bar (opens custom touch calculator keypad on iPad/phone) */}
+          <div
+            className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition ${
+              keypadOpen
+                ? 'border-[#3B5EDA] ring-2 ring-[#3B5EDA]/15 bg-[#EEF2FF]/60 dark:bg-indigo-500/10'
+                : mode === 'income'
+                  ? 'border-emerald-200 dark:border-emerald-500/30 bg-[#D7F5E3]/35 dark:bg-emerald-500/10'
+                  : 'border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/80'
+            }`}
+          >
+            <div className="shrink-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none">
+                {mode === 'income' ? 'Inflow Amount' : mode === 'transfer' ? 'Transfer Amount' : 'Amount'}
+              </div>
+              <div className="text-[11px] text-slate-400 mt-0.5 hidden sm:block">
+                {shouldUseTouchKeypad() ? 'Tap to enter with keypad' : 'Supports math like 40+4.50'}
+              </div>
+            </div>
+
+            {/* Touch button (prevents giant iPadOS symbols keyboard) */}
+            <button
+              type="button"
+              onClick={() => {
+                (document.activeElement as HTMLElement | null)?.blur?.();
+                setKeypadFresh(true);
+                setKeypadOpen(true);
+              }}
+              className={`xl:hidden flex-1 text-right text-2xl font-extrabold tabular-nums tracking-tight py-0.5 cursor-pointer select-none touch-manipulation ${
+                mode === 'income'
+                  ? 'text-[#116A36] dark:text-emerald-400'
+                  : absAmountCents === 0
+                    ? 'text-slate-400'
+                    : 'text-slate-900 dark:text-white'
+              }`}
+            >
+              {mode === 'income' ? '+' : mode === 'expense' && absAmountCents > 0 ? '−' : ''}
+              {formatCurrency(absAmountCents)}
+            </button>
+
+            {/* Desktop direct keyboard input */}
+            <div className="hidden xl:flex items-center justify-end flex-1 gap-1">
+              <span
+                className={`text-xl font-extrabold ${
+                  mode === 'income'
+                    ? 'text-[#116A36] dark:text-emerald-400'
+                    : 'text-slate-400'
                 }`}
               >
-                {m}
-              </button>
-            );
-          })}
-        </div>
-
-        {error && (
-          <div className="p-3 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-semibold">
-            {error}
+                {mode === 'income' ? '+$' : mode === 'expense' ? '−$' : '$'}
+              </span>
+              <input
+                autoFocus={!transaction}
+                type="text"
+                inputMode="decimal"
+                placeholder="0.00"
+                value={amountStr}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => setAmountStr(e.target.value)}
+                className={`w-36 bg-transparent text-right text-2xl font-extrabold tabular-nums outline-none ${
+                  mode === 'income'
+                    ? 'text-[#116A36] dark:text-emerald-400'
+                    : 'text-slate-900 dark:text-white'
+                }`}
+              />
+            </div>
           </div>
-        )}
 
-        {/* Amount & Date Row */}
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-              Amount ($)
-            </label>
-            <input
-              autoFocus={!transaction}
-              type="text"
-              inputMode="decimal"
-              placeholder="0.00"
-              value={amountStr}
-              onChange={(e) => setAmountStr(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-base font-bold tabular-nums outline-none focus:border-[#3B5EDA]"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-              Date
-            </label>
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
-            />
-          </div>
-        </div>
+          {/* Account & Date Row (with min-w-0 to prevent iPadOS date input overflow) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="min-w-0">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                {mode === 'transfer' ? 'From Account' : 'Account'}
+              </label>
+              <select
+                value={accountId}
+                onFocus={() => setKeypadOpen(false)}
+                onChange={(e) => setAccountId(Number(e.target.value))}
+                className="w-full min-w-0 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+              >
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} ({formatCurrency(a.balance)})
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        {/* Account(s) */}
-        <div className={mode === 'transfer' ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : ''}>
-          <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-              {mode === 'transfer' ? 'From Account' : 'Account'}
-            </label>
-            <select
-              value={accountId}
-              onChange={(e) => setAccountId(Number(e.target.value))}
-              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
-            >
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} ({formatCurrency(a.balance)})
-                </option>
-              ))}
-            </select>
+            <div className="min-w-0">
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Date
+                </label>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setDate(todayISO)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition cursor-pointer ${
+                      date === todayISO
+                        ? 'bg-[#EEF2FF] text-[#3B5EDA] dark:bg-indigo-500/20 dark:text-[#8CA4FF]'
+                        : 'text-slate-400 hover:text-slate-600'
+                    }`}
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDate(yesterdayISO)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition cursor-pointer ${
+                      date === yesterdayISO
+                        ? 'bg-[#EEF2FF] text-[#3B5EDA] dark:bg-indigo-500/20 dark:text-[#8CA4FF]'
+                        : 'text-slate-400 hover:text-slate-600'
+                    }`}
+                  >
+                    Yesterday
+                  </button>
+                </div>
+              </div>
+              <input
+                type="date"
+                value={date}
+                onFocus={() => setKeypadOpen(false)}
+                onChange={(e) => setDate(e.target.value)}
+                className="w-full min-w-0 max-w-full appearance-none px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+              />
+            </div>
           </div>
 
           {mode === 'transfer' && (
-            <div>
+            <div className="min-w-0">
               <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                 To Account
               </label>
               <select
                 value={transferAccountId}
+                onFocus={() => setKeypadOpen(false)}
                 onChange={(e) => setTransferAccountId(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+                className="w-full min-w-0 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
               >
                 <option value={0}>Select account...</option>
                 {accounts
@@ -406,58 +577,75 @@ export function TransactionSheet({
               </select>
             </div>
           )}
-        </div>
 
-        {/* Payee with Searchable Combobox & Smart Auto-Categorization */}
-        {mode !== 'transfer' && (
-          <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-              Payee
-            </label>
-            <PayeeCombobox
-              value={payee}
-              onChange={handlePayeeChange}
-              payees={payees}
-              placeholder="Type to search or create payee..."
-            />
-          </div>
-        )}
-
-        {/* Category */}
-        {((mode === 'expense' && !isSplit) || transferNeedsCategory) && (
-          <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-              Category
-            </label>
-            <CategoryCombobox
-              value={categoryId}
-              onChange={(val) => {
-                setCategoryId(val);
-                setCatTouched(true);
-              }}
-              categoryGroups={categoryGroups}
-              includeUncategorized
-              uncategorizedLabel="Uncategorized"
-              placeholder="Type to search categories..."
-            />
-          </div>
-        )}
-
-        {/* Split Toggle */}
-        {mode !== 'transfer' && (
-          <label className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer">
-            <div>
-              <div className="text-xs font-semibold">Split Transaction</div>
-              <div className="text-[11px] text-slate-400">Divide across multiple categories</div>
+          {/* Payee with Searchable Combobox & Smart Auto-Categorization */}
+          {mode !== 'transfer' && (
+            <div onFocus={() => setKeypadOpen(false)}>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Payee
+                </label>
+                {mode === 'income' && (
+                  <button
+                    type="button"
+                    onClick={handleToggleSplit}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                      isSplit
+                        ? 'bg-[#3B5EDA] text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-[#3B5EDA]'
+                    }`}
+                  >
+                    <Split className="w-3 h-3" />
+                    {isSplit ? 'Split On' : '+ Split'}
+                  </button>
+                )}
+              </div>
+              <PayeeCombobox
+                value={payee}
+                onChange={handlePayeeChange}
+                payees={payees}
+                placeholder="Type to search or create payee..."
+              />
             </div>
-            <input
-              type="checkbox"
-              checked={isSplit}
-              onChange={handleToggleSplit}
-              className="h-4 w-4 accent-[#3B5EDA] cursor-pointer"
-            />
-          </label>
-        )}
+          )}
+
+          {/* Category + Compact Inline Split Toggle */}
+          {((mode === 'expense') || transferNeedsCategory) && (
+            <div onFocus={() => setKeypadOpen(false)}>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Category
+                </label>
+                {mode === 'expense' && (
+                  <button
+                    type="button"
+                    onClick={handleToggleSplit}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                      isSplit
+                        ? 'bg-[#3B5EDA] text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-[#3B5EDA]'
+                    }`}
+                  >
+                    <Split className="w-3 h-3" />
+                    {isSplit ? 'Split On' : '+ Split'}
+                  </button>
+                )}
+              </div>
+              {!isSplit && (
+                <CategoryCombobox
+                  value={categoryId}
+                  onChange={(val) => {
+                    setCategoryId(val);
+                    setCatTouched(true);
+                  }}
+                  categoryGroups={categoryGroups}
+                  includeUncategorized
+                  uncategorizedLabel="Uncategorized"
+                  placeholder="Type to search categories..."
+                />
+              )}
+            </div>
+          )}
 
         {/* Split Lines Editor */}
         {isSplit && mode !== 'transfer' && (
@@ -543,9 +731,9 @@ export function TransactionSheet({
           </div>
         )}
 
-        {/* Memo & Status */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
+        {/* Memo & 1-Tap Cleared Status */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+          <div className="min-w-0">
             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
               Memo
             </label>
@@ -553,36 +741,68 @@ export function TransactionSheet({
               type="text"
               placeholder="Optional note"
               value={memo}
+              onFocus={() => setKeypadOpen(false)}
               onChange={(e) => setMemo(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+              className="w-full min-w-0 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
             />
           </div>
-          <div>
+          <div className="min-w-0">
             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
               Status
             </label>
-            <select
-              value={status}
-              onChange={(e) => setStatus(e.target.value as 'uncleared' | 'cleared' | 'reconciled')}
-              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
-            >
-              <option value="uncleared">Uncleared</option>
-              <option value="cleared">Cleared</option>
-              <option value="reconciled">Reconciled (Locked)</option>
-            </select>
+            {status === 'reconciled' ? (
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#D7F5E3]/60 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-xs font-bold text-[#116A36] dark:text-emerald-300">
+                <span className="flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5" /> Reconciled
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStatus('cleared')}
+                  className="text-[11px] underline opacity-80 hover:opacity-100 cursor-pointer"
+                >
+                  Unlock
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => setStatus('uncleared')}
+                  className={`py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                    status === 'uncleared'
+                      ? 'bg-white dark:bg-[#181D2B] text-slate-800 dark:text-white shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
+                  }`}
+                >
+                  Uncleared
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatus('cleared')}
+                  className={`py-1.5 rounded-md text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
+                    status === 'cleared'
+                      ? 'bg-[#1EA85C] text-white shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
+                  }`}
+                >
+                  <Check className="w-3 h-3" />
+                  Cleared
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
         {/* Color Flag Picker */}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 pt-0.5">
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
             <Flag className="w-3 h-3" /> Flag
           </span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setFlag(null)}
-              className={`px-2 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer ${
                 flag === null
                   ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
@@ -596,7 +816,7 @@ export function TransactionSheet({
                 type="button"
                 title={f.label}
                 onClick={() => setFlag(f.id)}
-                className={`h-5 w-5 rounded-full ${f.dotClass} transition cursor-pointer ${
+                className={`h-6 w-6 rounded-full ${f.dotClass} transition cursor-pointer touch-manipulation ${
                   flag === f.id ? 'ring-2 ring-offset-2 ring-[#3B5EDA] scale-110' : 'opacity-75 hover:opacity-100'
                 }`}
               />
@@ -605,14 +825,15 @@ export function TransactionSheet({
         </div>
 
         {/* Footer Buttons */}
-        <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
+        <div className="flex items-center justify-between pt-2.5 border-t border-slate-100 dark:border-slate-800">
           {transaction ? (
             <button
               type="button"
               onClick={handleDelete}
               disabled={saving}
-              className="px-3 py-2 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-500/10 cursor-pointer"
+              className="px-3 py-2 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-500/10 flex items-center gap-1.5 cursor-pointer"
             >
+              <Trash2 className="w-3.5 h-3.5" />
               Delete
             </button>
           ) : (
@@ -621,7 +842,10 @@ export function TransactionSheet({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => {
+                setKeypadOpen(false);
+                onClose();
+              }}
               className="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
               Cancel
@@ -635,7 +859,27 @@ export function TransactionSheet({
             </button>
           </div>
         </div>
-      </form>
-    </ResponsiveModal>
+        </form>
+      </ResponsiveModal>
+
+      {/* Custom Touch Calculator Keypad for Amount on iPad/phone */}
+      <BudgetKeypad
+        open={opened && keypadOpen}
+        title={mode === 'income' ? 'Inflow Amount' : mode === 'transfer' ? 'Transfer Amount' : 'Transaction Amount'}
+        subtitle={payee || sourceAccount?.name}
+        expression={amountStr}
+        previewCents={absAmountCents}
+        bumps={[]}
+        zIndexClass="z-[60]"
+        onKey={handleKeypadKey}
+        onDone={() => {
+          if (absAmountCents > 0) {
+            setAmountStr(centsToInputString(absAmountCents));
+          }
+          setKeypadOpen(false);
+        }}
+        onCancel={() => setKeypadOpen(false)}
+      />
+    </>
   );
 }

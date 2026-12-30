@@ -16,11 +16,13 @@ interface BudgetKeypadProps {
   previewCents: number;
   rtaPreviewCents?: number;
   quickActions?: KeypadQuickAction[];
+  bumps?: number[];
+  zIndexClass?: string;
   canPrev?: boolean;
   canNext?: boolean;
   onKey: (token: string) => void;
-  onBump: (deltaCents: number) => void;
-  onQuickAmount: (cents: number) => void;
+  onBump?: (deltaCents: number) => void;
+  onQuickAmount?: (cents: number) => void;
   onPrev?: () => void;
   onNext?: () => void;
   onDone: () => void;
@@ -35,6 +37,8 @@ export function BudgetKeypad({
   previewCents,
   rtaPreviewCents,
   quickActions = [],
+  bumps = [1000, 2500, 5000, 10000, 50000],
+  zIndexClass = 'z-40',
   canPrev = false,
   canNext = false,
   onKey,
@@ -106,7 +110,7 @@ export function BudgetKeypad({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="fixed inset-x-0 bottom-0 z-40 bg-[#F7F8FA]/98 dark:bg-[#131824]/98 backdrop-blur-md border-t-2 border-[#3B5EDA] shadow-[0_-12px_36px_rgba(15,23,42,0.18)] pb-[env(safe-area-inset-bottom,0px)]"
+      className={`fixed inset-x-0 bottom-0 ${zIndexClass} bg-[#F7F8FA]/98 dark:bg-[#131824]/98 backdrop-blur-md border-t-2 border-[#3B5EDA] shadow-[0_-12px_36px_rgba(15,23,42,0.18)] pb-[env(safe-area-inset-bottom,0px)]`}
     >
       <div className="max-w-lg mx-auto px-3 sm:px-4 pt-2.5 pb-3 space-y-2">
         {/* Top Context Row: Active Category + Live RTA + Row Stepper */}
@@ -201,34 +205,37 @@ export function BudgetKeypad({
         </div>
 
         {/* One-Tap Quick-Assign Chips */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          {quickActions.map((qa) => (
-            <button
-              key={qa.label}
-              type="button"
-              onClick={() => onQuickAmount(qa.cents)}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap select-none touch-manipulation active:scale-95 transition cursor-pointer ${
-                qa.tone === 'red'
-                  ? 'bg-[#FDE2E2] dark:bg-red-500/20 text-[#B91C1C] dark:text-red-300'
-                  : qa.tone === 'amber'
-                    ? 'bg-[#FEF0C7] dark:bg-amber-500/20 text-[#9A5B04] dark:text-amber-300'
-                    : 'bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF]'
-              }`}
-            >
-              {qa.label}
-            </button>
-          ))}
-          {[1000, 2500, 5000, 10000, 50000].map((inc) => (
-            <button
-              key={inc}
-              type="button"
-              onClick={() => onBump(inc)}
-              className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200/90 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold tabular-nums whitespace-nowrap select-none touch-manipulation active:scale-95 transition cursor-pointer"
-            >
-              +${inc / 100}
-            </button>
-          ))}
-        </div>
+        {(quickActions.length > 0 || (bumps.length > 0 && onBump)) && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {quickActions.map((qa) => (
+              <button
+                key={qa.label}
+                type="button"
+                onClick={() => onQuickAmount?.(qa.cents)}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap select-none touch-manipulation active:scale-95 transition cursor-pointer ${
+                  qa.tone === 'red'
+                    ? 'bg-[#FDE2E2] dark:bg-red-500/20 text-[#B91C1C] dark:text-red-300'
+                    : qa.tone === 'amber'
+                      ? 'bg-[#FEF0C7] dark:bg-amber-500/20 text-[#9A5B04] dark:text-amber-300'
+                      : 'bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF]'
+                }`}
+              >
+                {qa.label}
+              </button>
+            ))}
+            {onBump &&
+              bumps.map((inc) => (
+                <button
+                  key={inc}
+                  type="button"
+                  onClick={() => onBump(inc)}
+                  className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200/90 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold tabular-nums whitespace-nowrap select-none touch-manipulation active:scale-95 transition cursor-pointer"
+                >
+                  +${inc / 100}
+                </button>
+              ))}
+          </div>
+        )}
 
         {/* Crisp 4x4 Calculator Grid */}
         <div className="grid grid-cols-4 gap-1.5">

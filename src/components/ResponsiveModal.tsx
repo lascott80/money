@@ -9,6 +9,8 @@ interface ResponsiveModalProps {
   maxWidthClass?: string;
   /** 'modal': centered dialog on tablet/desktop (sm+), bottom sheet on phone. 'drawer': right slide-over panel on tablet/desktop (sm+), bottom sheet on phone. */
   variant?: 'modal' | 'drawer';
+  /** Align modal toward top on sm+ so iPadOS virtual keyboards don't cover form controls */
+  alignTop?: boolean;
   headerRight?: React.ReactNode;
   bodyClassName?: string;
   children: React.ReactNode;
@@ -21,6 +23,7 @@ export function ResponsiveModal({
   onClose,
   maxWidthClass = 'sm:max-w-lg',
   variant = 'modal',
+  alignTop = false,
   headerRight,
   bodyClassName,
   children,
@@ -43,7 +46,9 @@ export function ResponsiveModal({
       className={`fixed inset-0 z-50 flex ${
         isDrawer
           ? 'bg-black/30 items-end sm:items-stretch sm:justify-end'
-          : 'bg-black/50 backdrop-blur-[2px] items-end sm:items-center justify-center sm:p-4'
+          : alignTop
+            ? 'bg-black/45 backdrop-blur-[2px] items-end sm:items-start justify-center sm:px-4 sm:pt-8 sm:pb-4'
+            : 'bg-black/50 backdrop-blur-[2px] items-end sm:items-center justify-center sm:p-4'
       }`}
       onClick={onClose}
     >
