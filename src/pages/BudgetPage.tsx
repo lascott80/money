@@ -1,17 +1,20 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
   Copy,
   FolderPlus,
   Layers,
-  ListTree,
   Plus,
   ChevronDown,
   ChevronRight as ChevronRightSmall,
   Pencil,
   AlertTriangle,
   ArrowRightLeft,
+  ArrowUp,
+  ArrowDown,
+  Check,
+  SlidersHorizontal,
   X,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -62,6 +65,7 @@ interface BudgetTargetOption {
   groupName?: string;
   budgeted: number;
   available: number;
+  underfunded: number;
 }
 
 const GROUP_ACCENT_COLORS = [
@@ -102,36 +106,65 @@ function BudgetAmountCell({
   value,
   onSave,
   controlledEditing,
+  controlledDraft,
+  onDraftChange,
   onRequestEdit,
   onEndEdit,
   onNavigate,
+  suppressBlurRef,
   align = 'right',
   placeholder = '$0.00',
+  touchPill = true,
 }: {
   value: number;
   onSave: (cents: number) => Promise<void>;
   controlledEditing?: boolean;
+  controlledDraft?: string;
+  onDraftChange?: (val: string) => void;
   onRequestEdit?: () => void;
   onEndEdit?: () => void;
   onNavigate?: (delta: 1 | -1) => void;
+  suppressBlurRef?: React.MutableRefObject<boolean>;
   align?: 'left' | 'right';
   placeholder?: string;
+  touchPill?: boolean;
 }) {
   const [localEditing, setLocalEditing] = useState(false);
-  const [draft, setDraft] = useState('');
+  const [localDraft, setLocalDraft] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const isControlled = controlledEditing !== undefined;
   const editing = isControlled ? controlledEditing : localEditing;
+  const draft = controlledDraft !== undefined ? controlledDraft : localDraft;
+
+  const setDraft = (next: string) => {
+    if (onDraftChange) {
+      onDraftChange(next);
+    } else {
+      setLocalDraft(next);
+    }
+  };
 
   useEffect(() => {
     if (editing) {
-      setDraft(centsToInputString(value));
+      if (controlledDraft === undefined) {
+        setLocalDraft(centsToInputString(value));
+      }
+      requestAnimationFrame(() => {
+        inputRef.current?.focus();
+        inputRef.current?.select();
+        inputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
     }
-  }, [editing, value]);
+  }, [editing]);
 
   const startEdit = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setDraft(centsToInputString(value));
+    if (onDraftChange) {
+      onDraftChange(centsToInputString(value));
+    } else {
+      setLocalDraft(centsToInputString(value));
+    }
     if (isControlled) {
       onRequestEdit?.();
     } else {
@@ -171,6 +204,7 @@ function BudgetAmountCell({
   if (editing) {
     return (
       <input
+        ref={inputRef}
         autoFocus
         type="text"
         inputMode="decimal"
@@ -178,7 +212,13 @@ function BudgetAmountCell({
         onClick={(e) => e.stopPropagation()}
         onFocus={(e) => e.currentTarget.select()}
         onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => commit()}
+        onBlur={() => {
+          if (suppressBlurRef?.current) {
+            suppressBlurRef.current = false;
+            return;
+          }
+          commit();
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault();
@@ -198,7 +238,7 @@ function BudgetAmountCell({
           }
         }}
         placeholder={placeholder}
-        className={`w-[92px] sm:w-[104px] px-2 py-0.5 text-[13px] font-semibold tabular-nums rounded-md bg-white dark:bg-[#0F1219] border-2 border-[#3B5EDA] outline-none shadow-xs ${
+        className={`w-[92px] sm:w-[106px] min-h-[34px] xl:min-h-[28px] px-2.5 py-1 xl:py-0.5 text-[13px] font-semibold tabular-nums rounded-lg xl:rounded-md bg-white dark:bg-[#0F1219] border-2 border-[#3B5EDA] outline-none shadow-xs ${
           align === 'right' ? 'text-right' : 'text-left'
         }`}
       />
@@ -207,11 +247,16 @@ function BudgetAmountCell({
 
   return (
     <button
+      type="button"
       onClick={startEdit}
-      className={`px-2 py-0.5 rounded-md text-[13px] font-medium tabular-nums border border-transparent hover:border-slate-300 dark:hover:border-slate-600 hover:bg-white dark:hover:bg-slate-800 transition cursor-text ${
-        align === 'right' ? 'text-right' : 'text-left'
-      } ${value === 0 ? 'text-slate-400 dark:text-slate-500' : 'text-slate-800 dark:text-slate-100'}`}
-      title="Click to edit (Enter/Tab moves to next row; supports 200+45 or +25)"
+      className={`min-w-[80px] sm:min-w-[92px] min-h-[34px] xl:min-h-[28px] px-2.5 py-1 xl:py-0.5 rounded-lg xl:rounded-md text-[13px] font-semibold xl:font-medium tabular-nums transition cursor-text ${
+        touchPill
+          ? 'border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/85 dark:bg-slate-800/50 active:border-[#3B5EDA] active:bg-white xl:border-transparent xl:bg-transparent xl:hover:border-slate-300 dark:xl:hover:border-slate-600 xl:hover:bg-white dark:xl:hover:bg-slate-800'
+          : 'border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:border-[#3B5EDA]'
+      } ${align === 'right' ? 'text-right' : 'text-left'} ${
+        value === 0 ? 'text-slate-400 dark:text-slate-500' : 'text-slate-800 dark:text-slate-100'
+      }`}
+      title="Tap or click to edit (Enter/Tab moves to next row; supports 200+45 or +25)"
     >
       {formatCurrency(value)}
     </button>
@@ -324,8 +369,12 @@ export function BudgetPage({
   const [inspectorTx, setInspectorTx] = useState<Transaction[]>([]);
   const [loadingInspectorTx, setLoadingInspectorTx] = useState(false);
 
-  // Keyboard flow across Assigned inputs
+  // Keyboard & Touch Quick-Assign flow across Assigned inputs
   const [activeEditKey, setActiveEditKey] = useState<string | null>(null);
+  const [activeEditDraft, setActiveEditDraft] = useState('');
+  const [incomeEditing, setIncomeEditing] = useState(false);
+  const [organizeMode, setOrganizeMode] = useState(false);
+  const suppressBlurRef = useRef(false);
 
   // Notes & Target draft in Inspector
   const [notesDraft, setNotesDraft] = useState('');
@@ -371,6 +420,7 @@ export function BudgetPage({
     category: BudgetCategoryItem | null;
   }>({ opened: false, groupId: 0, category: null });
   const [catName, setCatName] = useState('');
+  const [catGroupId, setCatGroupId] = useState(0);
   const [catTargetStr, setCatTargetStr] = useState('');
   const [catRollover, setCatRollover] = useState(false);
   const [catNotes, setCatNotes] = useState('');
@@ -446,6 +496,7 @@ export function BudgetPage({
         label: 'Ready to Assign',
         budgeted: data.income.budgeted,
         available: data.summary.left_to_budget,
+        underfunded: 0,
       },
     ];
     for (const g of data.groups) {
@@ -457,6 +508,7 @@ export function BudgetPage({
           label: `${g.name} (Group)`,
           budgeted: g.budgeted,
           available: g.available,
+          underfunded: g.underfunded,
         });
       } else {
         for (const c of g.categories) {
@@ -468,6 +520,7 @@ export function BudgetPage({
             groupName: g.name,
             budgeted: c.budgeted,
             available: c.available,
+            underfunded: c.underfunded,
           });
         }
       }
@@ -568,6 +621,68 @@ export function BudgetPage({
     [data]
   );
 
+  // Active editing target details (powers the Touch Quick-Assign Bar)
+  const activeEditTarget = useMemo(() => {
+    if (!activeEditKey || !data) return null;
+    if (activeEditKey.startsWith('group:')) {
+      const gid = Number(activeEditKey.slice(6));
+      const g = data.groups.find((x) => x.id === gid);
+      if (!g) return null;
+      return {
+        key: activeEditKey,
+        targetType: 'group' as const,
+        targetId: g.id,
+        name: g.name,
+        groupName: 'Group Pool',
+        budgeted: g.budgeted,
+        activity: g.activity,
+        available: g.available,
+        targetAmount: g.target_amount,
+        underfunded: g.underfunded,
+      };
+    }
+    if (activeEditKey.startsWith('category:')) {
+      const cid = Number(activeEditKey.slice(9));
+      for (const g of data.groups) {
+        const c = g.categories.find((x) => x.id === cid);
+        if (c) {
+          return {
+            key: activeEditKey,
+            targetType: 'category' as const,
+            targetId: c.id,
+            name: c.name,
+            groupName: g.name,
+            budgeted: c.budgeted,
+            activity: c.activity,
+            available: c.available,
+            targetAmount: c.target_amount,
+            underfunded: c.underfunded,
+          };
+        }
+      }
+    }
+    return null;
+  }, [activeEditKey, data]);
+
+  const getValueForEditKey = useCallback(
+    (key: string): number => {
+      if (!data) return 0;
+      if (key.startsWith('group:')) {
+        const gid = Number(key.slice(6));
+        return data.groups.find((g) => g.id === gid)?.budgeted ?? 0;
+      }
+      if (key.startsWith('category:')) {
+        const cid = Number(key.slice(9));
+        for (const g of data.groups) {
+          const c = g.categories.find((x) => x.id === cid);
+          if (c) return c.budgeted;
+        }
+      }
+      return 0;
+    },
+    [data]
+  );
+
   const navigateEditCell = (currentKey: string, delta: 1 | -1) => {
     const idx = editableKeys.indexOf(currentKey);
     if (idx === -1) {
@@ -578,10 +693,86 @@ export function BudgetPage({
     if (nextIdx >= 0 && nextIdx < editableKeys.length) {
       const nextKey = editableKeys[nextIdx];
       setActiveEditKey(nextKey);
+      setActiveEditDraft(centsToInputString(getValueForEditKey(nextKey)));
       selectByEditKey(nextKey);
     } else {
       setActiveEditKey(null);
     }
+  };
+
+  const evaluateActiveDraftCents = (baseValue: number, rawDraft: string): number => {
+    const trimmed = rawDraft.trim();
+    if (trimmed.startsWith('+') || trimmed.startsWith('-')) {
+      return Math.max(0, baseValue + evaluateCurrencyExpression(trimmed));
+    }
+    return Math.max(0, evaluateCurrencyExpression(trimmed));
+  };
+
+  const commitActiveEditFromBar = async (navDelta?: 1 | -1) => {
+    if (!activeEditTarget) return;
+    suppressBlurRef.current = true;
+    requestAnimationFrame(() => {
+      suppressBlurRef.current = false;
+    });
+    const nextCents = evaluateActiveDraftCents(activeEditTarget.budgeted, activeEditDraft);
+    const { key, targetType, targetId, budgeted, name } = activeEditTarget;
+    if (navDelta) {
+      navigateEditCell(key, navDelta);
+    } else {
+      setActiveEditKey(null);
+    }
+    if (nextCents !== budgeted) {
+      await handleSaveAllocation(targetType, targetId, nextCents, budgeted, name);
+    }
+  };
+
+  const bumpActiveDraft = (deltaCents: number) => {
+    if (!activeEditTarget) return;
+    const currentCents = evaluateActiveDraftCents(activeEditTarget.budgeted, activeEditDraft);
+    const nextCents = Math.max(0, currentCents + deltaCents);
+    setActiveEditDraft(centsToInputString(nextCents));
+  };
+
+  const applyQuickAmount = async (cents: number) => {
+    if (!activeEditTarget) return;
+    const clamped = Math.max(0, cents);
+    setActiveEditDraft(centsToInputString(clamped));
+    if (clamped !== activeEditTarget.budgeted) {
+      await handleSaveAllocation(
+        activeEditTarget.targetType,
+        activeEditTarget.targetId,
+        clamped,
+        activeEditTarget.budgeted,
+        activeEditTarget.name
+      );
+    }
+  };
+
+  // Touch-friendly ↑ / ↓ reordering for Organize Mode
+  const handleMoveGroupOrder = async (groupId: number, delta: -1 | 1) => {
+    if (!data) return;
+    const ids = data.groups.map((g) => g.id);
+    const idx = ids.indexOf(groupId);
+    const targetIdx = idx + delta;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= ids.length) return;
+    [ids[idx], ids[targetIdx]] = [ids[targetIdx], ids[idx]];
+    await api.post('/api/category-groups/reorder', { ordered_ids: ids });
+    await loadBudget();
+    onDataChanged();
+  };
+
+  const handleMoveCategoryOrder = async (groupId: number, catId: number, delta: -1 | 1) => {
+    if (!data) return;
+    const group = data.groups.find((g) => g.id === groupId);
+    if (!group) return;
+    const ids = group.categories.map((c) => c.id);
+    const idx = ids.indexOf(catId);
+    const targetIdx = idx + delta;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= ids.length) return;
+    [ids[idx], ids[targetIdx]] = [ids[targetIdx], ids[idx]];
+    await api.post('/api/categories/reorder', { group_id: groupId, ordered_ids: ids });
+    await loadBudget();
+    onDataChanged();
   };
 
   const handleSaveIncomeBudget = async (cents: number) => {
@@ -882,6 +1073,7 @@ export function BudgetPage({
 
   const openCatModal = (groupId: number, category: BudgetCategoryItem | null) => {
     setCatName(category?.name || '');
+    setCatGroupId(category?.group_id ?? groupId);
     setCatTargetStr(category ? centsToInputString(category.target_amount) : '');
     setCatRollover(category ? category.rollover === 1 : false);
     setCatNotes(category?.notes || '');
@@ -891,8 +1083,10 @@ export function BudgetPage({
   const saveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!catName.trim()) return;
+    const targetGroupId = catGroupId || catModal.groupId;
     const payload = {
       name: catName.trim(),
+      group_id: targetGroupId,
       target_amount: Math.max(0, evaluateCurrencyExpression(catTargetStr)),
       rollover: catRollover,
       notes: catNotes,
@@ -900,7 +1094,7 @@ export function BudgetPage({
     if (catModal.category) {
       await api.patch(`/api/categories/${catModal.category.id}`, payload);
     } else {
-      await api.post('/api/categories', { group_id: catModal.groupId, ...payload });
+      await api.post('/api/categories', payload);
     }
     setCatModal({ opened: false, groupId: 0, category: null });
     await loadBudget();
@@ -980,11 +1174,21 @@ export function BudgetPage({
                       </span>
                     </div>
                   )}
-                  <div className="flex justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-slate-500">Assigned in {formatMonthLabel(month)}</span>
-                    <span className="font-semibold tabular-nums">
-                      {formatCurrency(selectedCategory.budgeted)}
-                    </span>
+                    <BudgetAmountCell
+                      value={selectedCategory.budgeted}
+                      touchPill={false}
+                      onSave={(cents) =>
+                        handleSaveAllocation(
+                          'category',
+                          selectedCategory.id,
+                          cents,
+                          selectedCategory.budgeted,
+                          selectedCategory.name
+                        )
+                      }
+                    />
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-500">Activity</span>
@@ -1188,15 +1392,44 @@ export function BudgetPage({
                   <span className="font-semibold tabular-nums">{formatCurrency(selectedGroup.carryover)}</span>
                 </div>
               )}
-              <div className="flex justify-between">
-                <span className="text-slate-500">Total Assigned</span>
-                <span className="font-semibold tabular-nums">{formatCurrency(selectedGroup.budgeted)}</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">
+                  {selectedGroup.budget_mode === 'group' ? 'Assigned' : 'Total Assigned'}
+                </span>
+                {selectedGroup.budget_mode === 'group' ? (
+                  <BudgetAmountCell
+                    value={selectedGroup.budgeted}
+                    touchPill={false}
+                    onSave={(cents) =>
+                      handleSaveAllocation(
+                        'group',
+                        selectedGroup.id,
+                        cents,
+                        selectedGroup.budgeted,
+                        selectedGroup.name
+                      )
+                    }
+                  />
+                ) : (
+                  <span className="font-semibold tabular-nums">{formatCurrency(selectedGroup.budgeted)}</span>
+                )}
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Total Activity</span>
                 <span className="font-semibold tabular-nums">{formatCurrency(selectedGroup.activity)}</span>
               </div>
             </div>
+
+            <button
+              onClick={() => {
+                setMobileDetailOpen(false);
+                openCatModal(selectedGroup.id, null);
+              }}
+              className="w-full py-2 px-3 rounded-lg bg-[#EEF2FF] dark:bg-indigo-500/15 hover:bg-[#E0E7FF] dark:hover:bg-indigo-500/25 text-[#3B5EDA] dark:text-[#8CA4FF] text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Category to {selectedGroup.name}
+            </button>
 
             <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Budget Mode</div>
@@ -1408,8 +1641,29 @@ export function BudgetPage({
                 </button>
               </div>
 
-              {/* Compact Expected Income Pill */}
-              <div className="px-3 py-1.5 rounded-xl bg-[#F7F8FA] dark:bg-[#161B26] border border-slate-200/80 dark:border-slate-800 flex items-center gap-2 text-xs">
+              {/* Compact Expected Income Pill — tap anywhere to edit */}
+              <div
+                onClick={() => {
+                  if (!incomeEditing) {
+                    setActiveEditKey(null);
+                    setIncomeEditing(true);
+                  }
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIncomeEditing(true);
+                  }
+                }}
+                title="Tap to edit expected monthly income"
+                className={`px-3 py-1.5 rounded-xl bg-[#F7F8FA] dark:bg-[#161B26] border transition flex items-center gap-2.5 text-xs cursor-pointer ${
+                  incomeEditing
+                    ? 'border-[#3B5EDA] ring-2 ring-[#3B5EDA]/15'
+                    : 'border-slate-200/80 dark:border-slate-800 hover:border-[#3B5EDA]/60'
+                }`}
+              >
                 <div>
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none">
                     Expected Income
@@ -1421,7 +1675,16 @@ export function BudgetPage({
                     </span>
                   </div>
                 </div>
-                <BudgetAmountCell value={data.income.budgeted} onSave={handleSaveIncomeBudget} />
+                <BudgetAmountCell
+                  value={data.income.budgeted}
+                  controlledEditing={incomeEditing}
+                  onRequestEdit={() => {
+                    setActiveEditKey(null);
+                    setIncomeEditing(true);
+                  }}
+                  onEndEdit={() => setIncomeEditing(false)}
+                  onSave={handleSaveIncomeBudget}
+                />
               </div>
             </div>
           )}
@@ -1434,7 +1697,7 @@ export function BudgetPage({
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           {/* Calm Sub-toolbar */}
           <div className="shrink-0 bg-[#F7F8FA] dark:bg-[#111520] px-4 md:px-5 pt-3 pb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 onClick={() => openGroupModal(null)}
                 className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 hover:border-[#3B5EDA] text-[#3B5EDA] dark:text-[#7A94FF] font-semibold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
@@ -1444,8 +1707,36 @@ export function BudgetPage({
               </button>
 
               <button
+                onClick={() => {
+                  setOrganizeMode((v) => {
+                    const next = !v;
+                    if (next) setActiveEditKey(null);
+                    return next;
+                  });
+                }}
+                className={`px-2.5 py-1.5 rounded-lg border font-semibold flex items-center gap-1.5 shadow-2xs transition cursor-pointer ${
+                  organizeMode
+                    ? 'bg-[#3B5EDA] border-[#3B5EDA] text-white hover:bg-[#2F4EC8]'
+                    : 'bg-white dark:bg-[#161B26] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-300'
+                }`}
+                title="Add, edit, move, or reorder groups and categories"
+              >
+                {organizeMode ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Done</span>
+                  </>
+                ) : (
+                  <>
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Organize</span>
+                  </>
+                )}
+              </button>
+
+              <button
                 onClick={toggleAllCollapsed}
-                className="h-7 w-7 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-300 flex items-center justify-center cursor-pointer"
+                className="h-8 w-8 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-300 flex items-center justify-center cursor-pointer"
                 title={allCollapsed ? 'Expand all groups' : 'Collapse all groups'}
               >
                 {allCollapsed ? (
@@ -1455,12 +1746,26 @@ export function BudgetPage({
                 )}
               </button>
 
+              {/* Direct 1-tap Fund Underfunded button on < xl when targets need funding */}
+              {totalUnderfunded > 0 && !organizeMode && (
+                <button
+                  onClick={handleAutoAssignUnderfunded}
+                  disabled={autoAssigning}
+                  className="xl:hidden px-2.5 py-1.5 rounded-lg bg-[#FEF0C7] dark:bg-amber-500/20 border border-amber-300/80 dark:border-amber-500/35 text-[#9A5B04] dark:text-amber-300 font-bold flex items-center gap-1.5 shadow-2xs hover:brightness-95 transition cursor-pointer disabled:opacity-60"
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span className="tabular-nums">
+                    {autoAssigning ? 'Funding...' : `Fund ${formatCurrency(totalUnderfunded)}`}
+                  </span>
+                </button>
+              )}
+
               {/* Compact Auto-Assign & Actions Menu on < xl (where sidebar inspector is hidden) */}
               <div className="relative xl:hidden" onClick={(e) => e.stopPropagation()}>
                 <button
                   onClick={() => setActionsMenuOpen((v) => !v)}
                   aria-label="Budget actions"
-                  className="h-7 px-2 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center gap-1 font-semibold cursor-pointer"
+                  className="h-8 px-2.5 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center gap-1 font-semibold cursor-pointer"
                 >
                   <MoreHorizontal className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Actions</span>
@@ -1573,12 +1878,19 @@ export function BudgetPage({
           <div className="flex-1 overflow-y-auto sm:px-4 md:px-5 py-2 sm:py-3">
             <div className="bg-white dark:bg-[#0F1219] sm:rounded-xl border-y sm:border border-slate-200/90 dark:border-slate-800 sm:shadow-2xs overflow-hidden">
               {/* Sticky Column Headers */}
-              <div className="sticky top-0 z-10 grid grid-cols-[minmax(0,1fr)_96px_96px] sm:grid-cols-[minmax(0,1fr)_124px_116px_132px] items-center px-4 py-2.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-[#F7F8FA] dark:bg-[#141824] border-b border-slate-200 dark:border-slate-800 select-none">
-                <span>Category</span>
-                <span className="text-right pr-2">Assigned</span>
-                <span className="text-right hidden sm:block pr-2">Activity</span>
-                <span className="text-right pr-1">Available</span>
-              </div>
+              {organizeMode ? (
+                <div className="sticky top-0 z-10 flex items-center justify-between px-4 py-2.5 text-[11px] font-bold uppercase tracking-wider text-[#3B5EDA] dark:text-[#8CA4FF] bg-[#EEF2FF] dark:bg-[#1A2138] border-b border-indigo-200/80 dark:border-indigo-900/60 select-none">
+                  <span>Organize Groups & Categories</span>
+                  <span>Reorder · Add · Edit</span>
+                </div>
+              ) : (
+                <div className="sticky top-0 z-10 grid grid-cols-[minmax(0,1fr)_96px_96px] sm:grid-cols-[minmax(0,1fr)_124px_116px_132px] items-center px-4 py-2.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-[#F7F8FA] dark:bg-[#141824] border-b border-slate-200 dark:border-slate-800 select-none">
+                  <span>Category</span>
+                  <span className="text-right pr-2">Assigned</span>
+                  <span className="text-right hidden sm:block pr-2">Activity</span>
+                  <span className="text-right pr-1">Available</span>
+                </div>
+              )}
 
               <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
                 {loading && !data ? (
@@ -1592,19 +1904,21 @@ export function BudgetPage({
                         : 'No category groups yet. Click "Category Group" above to create one.'}
                   </div>
                 ) : (
-                  displayedGroups.map((group) => {
+                  displayedGroups.map((group, groupIdx) => {
                     const isCollapsed = collapsed[group.id] ?? false;
                     const isGroupMode = group.budget_mode === 'group';
                     const isGroupSelected = selected?.type === 'group' && selected.groupId === group.id;
                     const groupEditKey = `group:${group.id}`;
                     const isDragOverGroup = dragOverKey === groupEditKey;
                     const accentColor = groupColorById.get(group.id) || '#3B5EDA';
+                    const canMoveGroupUp = groupIdx > 0;
+                    const canMoveGroupDown = groupIdx < displayedGroups.length - 1;
 
                     return (
                       <div key={group.id}>
                         {/* Category Group Row */}
                         <div
-                          draggable
+                          draggable={!organizeMode}
                           onDragStart={() => setDragItem({ kind: 'group', id: group.id })}
                           onDragOver={(e) => {
                             e.preventDefault();
@@ -1619,18 +1933,30 @@ export function BudgetPage({
                             setDragItem(null);
                             setDragOverKey(null);
                           }}
-                          onClick={() => handleSelectRow({ type: 'group', groupId: group.id })}
-                          className={`group/row grid grid-cols-[minmax(0,1fr)_96px_96px] sm:grid-cols-[minmax(0,1fr)_124px_116px_132px] items-center px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800 transition cursor-pointer ${
+                          onClick={() => {
+                            if (organizeMode) {
+                              openGroupModal(group);
+                            } else {
+                              handleSelectRow({ type: 'group', groupId: group.id });
+                            }
+                          }}
+                          className={`group/row ${
+                            organizeMode
+                              ? 'flex items-center justify-between gap-2'
+                              : 'grid grid-cols-[minmax(0,1fr)_96px_96px] sm:grid-cols-[minmax(0,1fr)_124px_116px_132px] items-center'
+                          } px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800 transition cursor-pointer ${
                             isDragOverGroup ? 'ring-2 ring-inset ring-[#3B5EDA]' : ''
                           } ${
-                            isGroupSelected
+                            isGroupSelected && !organizeMode
                               ? 'bg-[#E8EDFF] dark:bg-[#1D2545] border-l-[3px] border-l-[#3B5EDA] pl-[13px]'
                               : 'bg-[#F4F6FA] dark:bg-[#161B26] hover:bg-[#EBEEF5] dark:hover:bg-[#1B2230]'
                           }`}
                         >
-                          <div className="min-w-0 pr-2">
+                          <div className="min-w-0 pr-2 flex-1">
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <GripVertical className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 hidden lg:block lg:opacity-0 lg:group-hover/row:opacity-100 cursor-grab shrink-0 -ml-2" />
+                              {!organizeMode && (
+                                <GripVertical className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 hidden lg:block lg:opacity-0 lg:group-hover/row:opacity-100 cursor-grab shrink-0 -ml-2" />
+                              )}
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -1675,7 +2001,7 @@ export function BudgetPage({
                                 </button>
                               )}
 
-                              {isGroupMode && group.target_amount > 0 && (
+                              {!organizeMode && isGroupMode && group.target_amount > 0 && (
                                 <span
                                   title={`Monthly Target: ${formatCurrency(group.target_amount)}`}
                                   className={`hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
@@ -1689,30 +2015,35 @@ export function BudgetPage({
                                 </span>
                               )}
 
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openCatModal(group.id, null);
-                                }}
-                                className="p-1 rounded text-slate-400 hover:text-[#3B5EDA] hover:bg-white/70 dark:hover:bg-slate-800 opacity-60 sm:opacity-0 sm:group-hover/row:opacity-100 transition cursor-pointer shrink-0"
-                                title="Add Category"
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                              </button>
+                              {!organizeMode && (
+                                <>
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openCatModal(group.id, null);
+                                    }}
+                                    className="p-1 rounded text-slate-400 hover:text-[#3B5EDA] hover:bg-white/70 dark:hover:bg-slate-800 opacity-75 lg:opacity-0 lg:group-hover/row:opacity-100 transition cursor-pointer shrink-0"
+                                    title="Add Category"
+                                    aria-label={`Add category to ${group.name}`}
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                  </button>
 
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openGroupModal(group);
-                                }}
-                                className="hidden lg:inline-flex p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-white/70 dark:hover:bg-slate-800 opacity-0 group-hover/row:opacity-100 transition cursor-pointer shrink-0"
-                                title="Edit Group"
-                              >
-                                <Pencil className="w-3 h-3" />
-                              </button>
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openGroupModal(group);
+                                    }}
+                                    className="hidden lg:inline-flex p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-white/70 dark:hover:bg-slate-800 opacity-0 group-hover/row:opacity-100 transition cursor-pointer shrink-0"
+                                    title="Edit Group"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                  </button>
+                                </>
+                              )}
                             </div>
 
-                            {isGroupMode && (
+                            {!organizeMode && isGroupMode && (
                               <div className="pl-6 pr-2">
                                 <YnabProgressBar
                                   budgeted={group.budgeted}
@@ -1725,59 +2056,110 @@ export function BudgetPage({
                             )}
                           </div>
 
-                          {/* Group Assigned */}
-                          <div className="text-right">
-                            {isGroupMode ? (
-                              <BudgetAmountCell
-                                value={group.budgeted}
-                                controlledEditing={activeEditKey === groupEditKey}
-                                onRequestEdit={() => {
-                                  setSelected({ type: 'group', groupId: group.id });
-                                  setActiveEditKey(groupEditKey);
-                                }}
-                                onEndEdit={() => setActiveEditKey((k) => (k === groupEditKey ? null : k))}
-                                onNavigate={(d) => navigateEditCell(groupEditKey, d)}
-                                onSave={(cents) =>
-                                  handleSaveAllocation('group', group.id, cents, group.budgeted, group.name)
-                                }
-                              />
-                            ) : (
-                              <span className="text-[13px] font-bold tabular-nums text-slate-700 dark:text-slate-200 pr-2">
-                                {formatCurrency(group.budgeted)}
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Group Activity */}
-                          <div className="text-right hidden sm:block pr-2 text-[13px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
-                            {formatCurrency(group.activity)}
-                          </div>
-
-                          {/* Group Available */}
-                          <div className="text-right pr-1">
-                            {isGroupMode ? (
+                          {organizeMode ? (
+                            <div
+                              className="flex items-center gap-1.5 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
+                            >
                               <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelected({ type: 'group', groupId: group.id });
-                                  openMoveMoney(`group:${group.id}`, group.available);
-                                }}
-                                title="Click to move money"
-                                className={`inline-block px-2.5 py-0.5 rounded-full text-[12px] font-bold tabular-nums transition hover:brightness-95 cursor-pointer ${getAvailablePillClass(
-                                  group.available,
-                                  group.budgeted,
-                                  group.activity,
-                                  group.underfunded
-                                )}`}
+                                type="button"
+                                onClick={() => openCatModal(group.id, null)}
+                                className="px-2.5 py-1.5 rounded-lg bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF] hover:brightness-95 text-xs font-semibold flex items-center gap-1 cursor-pointer"
                               >
-                                {formatCurrency(group.available)}
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Category</span>
                               </button>
-                            ) : (
-                              <span className="text-[13px] font-bold tabular-nums text-slate-700 dark:text-slate-200">
-                                {formatCurrency(group.available)}
-                              </span>
-                            )}
-                          </div>
+                              <button
+                                type="button"
+                                onClick={() => openGroupModal(group)}
+                                className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#3B5EDA] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>Edit</span>
+                              </button>
+                              <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden">
+                                <button
+                                  type="button"
+                                  disabled={!canMoveGroupUp || filterMode !== 'all'}
+                                  onClick={() => handleMoveGroupOrder(group.id, -1)}
+                                  className="h-7 w-7 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-30 cursor-pointer"
+                                  aria-label={`Move ${group.name} up`}
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!canMoveGroupDown || filterMode !== 'all'}
+                                  onClick={() => handleMoveGroupOrder(group.id, 1)}
+                                  className="h-7 w-7 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 border-l border-slate-200 dark:border-slate-700 disabled:opacity-30 cursor-pointer"
+                                  aria-label={`Move ${group.name} down`}
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              {/* Group Assigned */}
+                              <div className="text-right">
+                                {isGroupMode ? (
+                                  <BudgetAmountCell
+                                    value={group.budgeted}
+                                    controlledEditing={activeEditKey === groupEditKey}
+                                    controlledDraft={activeEditKey === groupEditKey ? activeEditDraft : undefined}
+                                    onDraftChange={activeEditKey === groupEditKey ? setActiveEditDraft : undefined}
+                                    suppressBlurRef={suppressBlurRef}
+                                    onRequestEdit={() => {
+                                      setIncomeEditing(false);
+                                      setSelected({ type: 'group', groupId: group.id });
+                                      setActiveEditDraft(centsToInputString(group.budgeted));
+                                      setActiveEditKey(groupEditKey);
+                                    }}
+                                    onEndEdit={() => setActiveEditKey((k) => (k === groupEditKey ? null : k))}
+                                    onNavigate={(d) => navigateEditCell(groupEditKey, d)}
+                                    onSave={(cents) =>
+                                      handleSaveAllocation('group', group.id, cents, group.budgeted, group.name)
+                                    }
+                                  />
+                                ) : (
+                                  <span className="text-[13px] font-bold tabular-nums text-slate-700 dark:text-slate-200 pr-2">
+                                    {formatCurrency(group.budgeted)}
+                                  </span>
+                                )}
+                              </div>
+
+                              {/* Group Activity */}
+                              <div className="text-right hidden sm:block pr-2 text-[13px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+                                {formatCurrency(group.activity)}
+                              </div>
+
+                              {/* Group Available */}
+                              <div className="text-right pr-1">
+                                {isGroupMode ? (
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelected({ type: 'group', groupId: group.id });
+                                      openMoveMoney(`group:${group.id}`, group.available);
+                                    }}
+                                    title="Click to move money"
+                                    className={`inline-block px-2.5 py-0.5 rounded-full text-[12px] font-bold tabular-nums transition hover:brightness-95 cursor-pointer ${getAvailablePillClass(
+                                      group.available,
+                                      group.budgeted,
+                                      group.activity,
+                                      group.underfunded
+                                    )}`}
+                                  >
+                                    {formatCurrency(group.available)}
+                                  </button>
+                                ) : (
+                                  <span className="text-[13px] font-bold tabular-nums text-slate-700 dark:text-slate-200">
+                                    {formatCurrency(group.available)}
+                                  </span>
+                                )}
+                              </div>
+                            </>
+                          )}
                         </div>
 
                         {/* Child Category Rows */}
@@ -1794,16 +2176,18 @@ export function BudgetPage({
                                 </button>
                               </div>
                             ) : (
-                              group.categories.map((cat) => {
+                              group.categories.map((cat, catIdx) => {
                                 const isCatSelected =
                                   selected?.type === 'category' && selected.categoryId === cat.id;
                                 const catEditKey = `category:${cat.id}`;
                                 const isDragOverCat = dragOverKey === catEditKey;
+                                const canMoveCatUp = catIdx > 0;
+                                const canMoveCatDown = catIdx < group.categories.length - 1;
 
                                 return (
                                   <div
                                     key={cat.id}
-                                    draggable
+                                    draggable={!organizeMode}
                                     onDragStart={(e) => {
                                       e.stopPropagation();
                                       setDragItem({ kind: 'category', id: cat.id, groupId: group.id });
@@ -1823,21 +2207,35 @@ export function BudgetPage({
                                       setDragItem(null);
                                       setDragOverKey(null);
                                     }}
-                                    onClick={() =>
-                                      handleSelectRow({ type: 'category', groupId: group.id, categoryId: cat.id })
-                                    }
-                                    className={`group/cat grid grid-cols-[minmax(0,1fr)_96px_96px] sm:grid-cols-[minmax(0,1fr)_124px_116px_132px] items-center px-4 py-2.5 transition cursor-pointer ${
+                                    onClick={() => {
+                                      if (organizeMode) {
+                                        openCatModal(group.id, cat);
+                                      } else {
+                                        handleSelectRow({
+                                          type: 'category',
+                                          groupId: group.id,
+                                          categoryId: cat.id,
+                                        });
+                                      }
+                                    }}
+                                    className={`group/cat ${
+                                      organizeMode
+                                        ? 'flex items-center justify-between gap-2'
+                                        : 'grid grid-cols-[minmax(0,1fr)_96px_96px] sm:grid-cols-[minmax(0,1fr)_124px_116px_132px] items-center'
+                                    } px-4 py-2.5 transition cursor-pointer ${
                                       isDragOverCat ? 'border-t-2 border-t-[#3B5EDA]' : ''
                                     } ${
-                                      isCatSelected
+                                      isCatSelected && !organizeMode
                                         ? 'bg-[#EEF2FF] dark:bg-[#1B2444] border-l-[3px] border-l-[#3B5EDA] pl-[13px]'
                                         : 'bg-white dark:bg-[#0F1219] hover:bg-slate-50 dark:hover:bg-slate-800/35'
                                     }`}
                                   >
                                     {/* Category Name + Progress Bar */}
-                                    <div className="min-w-0 pl-3 sm:pl-5 pr-3">
+                                    <div className="min-w-0 flex-1 pl-3 sm:pl-5 pr-3">
                                       <div className="flex items-center gap-1.5 min-w-0">
-                                        <GripVertical className="w-3 h-3 text-slate-300 dark:text-slate-600 hidden lg:block lg:opacity-0 lg:group-hover/cat:opacity-100 cursor-grab shrink-0 -ml-3" />
+                                        {!organizeMode && (
+                                          <GripVertical className="w-3 h-3 text-slate-300 dark:text-slate-600 hidden lg:block lg:opacity-0 lg:group-hover/cat:opacity-100 cursor-grab shrink-0 -ml-3" />
+                                        )}
                                         <span className="text-[13px] md:text-[14px] font-medium text-slate-800 dark:text-slate-100 truncate">
                                           {cat.name}
                                         </span>
@@ -1871,19 +2269,21 @@ export function BudgetPage({
                                           </span>
                                         )}
 
-                                        <button
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            openCatModal(group.id, cat);
-                                          }}
-                                          className="hidden lg:inline-flex p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 opacity-0 group-hover/cat:opacity-100 transition cursor-pointer shrink-0"
-                                          title="Edit category"
-                                        >
-                                          <Pencil className="w-3 h-3" />
-                                        </button>
+                                        {!organizeMode && (
+                                          <button
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              openCatModal(group.id, cat);
+                                            }}
+                                            className="hidden lg:inline-flex p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 opacity-0 group-hover/cat:opacity-100 transition cursor-pointer shrink-0"
+                                            title="Edit category"
+                                          >
+                                            <Pencil className="w-3 h-3" />
+                                          </button>
+                                        )}
                                       </div>
 
-                                      {!isGroupMode && (
+                                      {!organizeMode && !isGroupMode && (
                                         <YnabProgressBar
                                           budgeted={cat.budgeted}
                                           activity={cat.activity}
@@ -1892,83 +2292,151 @@ export function BudgetPage({
                                           underfunded={cat.underfunded}
                                         />
                                       )}
-                                      {!isGroupMode && cat.underfunded > 0 && (
+                                      {!organizeMode && !isGroupMode && cat.underfunded > 0 && (
                                         <div className="text-[10px] font-semibold text-[#9A5B04] dark:text-amber-400 mt-0.5 tabular-nums">
                                           Need {formatCurrency(cat.underfunded)} more for target
                                         </div>
                                       )}
                                     </div>
 
-                                    {/* Assigned */}
-                                    <div className="text-right">
-                                      {!isGroupMode ? (
-                                        <BudgetAmountCell
-                                          value={cat.budgeted}
-                                          controlledEditing={activeEditKey === catEditKey}
-                                          onRequestEdit={() => {
-                                            setSelected({ type: 'category', groupId: group.id, categoryId: cat.id });
-                                            setActiveEditKey(catEditKey);
-                                          }}
-                                          onEndEdit={() => setActiveEditKey((k) => (k === catEditKey ? null : k))}
-                                          onNavigate={(d) => navigateEditCell(catEditKey, d)}
-                                          onSave={(cents) =>
-                                            handleSaveAllocation('category', cat.id, cents, cat.budgeted, cat.name)
-                                          }
-                                        />
-                                      ) : (
-                                        <span className="text-xs text-slate-300 dark:text-slate-600 pr-2">—</span>
-                                      )}
-                                    </div>
-
-                                    {/* Activity */}
-                                    <div className="text-right hidden sm:block pr-2">
-                                      <button
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          onFilterCategory(cat.id);
-                                        }}
-                                        title="View transactions in this category"
-                                        className={`text-[13px] tabular-nums hover:underline cursor-pointer ${
-                                          cat.activity === 0
-                                            ? 'text-slate-400 dark:text-slate-500'
-                                            : 'text-slate-700 dark:text-slate-300 font-medium'
-                                        }`}
+                                    {organizeMode ? (
+                                      <div
+                                        className="flex items-center gap-1.5 shrink-0"
+                                        onClick={(e) => e.stopPropagation()}
                                       >
-                                        {formatCurrency(cat.activity)}
-                                      </button>
-                                    </div>
+                                        <button
+                                          type="button"
+                                          onClick={() => openCatModal(group.id, cat)}
+                                          className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#3B5EDA] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                                        >
+                                          <Pencil className="w-3 h-3" />
+                                          <span>Edit</span>
+                                        </button>
+                                        <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden">
+                                          <button
+                                            type="button"
+                                            disabled={!canMoveCatUp || filterMode !== 'all'}
+                                            onClick={() => handleMoveCategoryOrder(group.id, cat.id, -1)}
+                                            className="h-7 w-7 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-30 cursor-pointer"
+                                            aria-label={`Move ${cat.name} up`}
+                                          >
+                                            <ArrowUp className="w-3.5 h-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={!canMoveCatDown || filterMode !== 'all'}
+                                            onClick={() => handleMoveCategoryOrder(group.id, cat.id, 1)}
+                                            className="h-7 w-7 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 border-l border-slate-200 dark:border-slate-700 disabled:opacity-30 cursor-pointer"
+                                            aria-label={`Move ${cat.name} down`}
+                                          >
+                                            <ArrowDown className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <>
+                                        {/* Assigned */}
+                                        <div className="text-right">
+                                          {!isGroupMode ? (
+                                            <BudgetAmountCell
+                                              value={cat.budgeted}
+                                              controlledEditing={activeEditKey === catEditKey}
+                                              controlledDraft={
+                                                activeEditKey === catEditKey ? activeEditDraft : undefined
+                                              }
+                                              onDraftChange={
+                                                activeEditKey === catEditKey ? setActiveEditDraft : undefined
+                                              }
+                                              suppressBlurRef={suppressBlurRef}
+                                              onRequestEdit={() => {
+                                                setIncomeEditing(false);
+                                                setSelected({
+                                                  type: 'category',
+                                                  groupId: group.id,
+                                                  categoryId: cat.id,
+                                                });
+                                                setActiveEditDraft(centsToInputString(cat.budgeted));
+                                                setActiveEditKey(catEditKey);
+                                              }}
+                                              onEndEdit={() =>
+                                                setActiveEditKey((k) => (k === catEditKey ? null : k))
+                                              }
+                                              onNavigate={(d) => navigateEditCell(catEditKey, d)}
+                                              onSave={(cents) =>
+                                                handleSaveAllocation(
+                                                  'category',
+                                                  cat.id,
+                                                  cents,
+                                                  cat.budgeted,
+                                                  cat.name
+                                                )
+                                              }
+                                            />
+                                          ) : (
+                                            <span className="text-xs text-slate-300 dark:text-slate-600 pr-2">—</span>
+                                          )}
+                                        </div>
 
-                                    {/* Available Pill */}
-                                    <div className="text-right pr-1">
-                                      {!isGroupMode ? (
-                                        <button
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setSelected({ type: 'category', groupId: group.id, categoryId: cat.id });
-                                            openMoveMoney(`category:${cat.id}`, cat.available);
-                                          }}
-                                          title="Click to move money"
-                                          className={`inline-block px-2.5 py-0.5 rounded-full text-[12px] font-bold tabular-nums transition hover:brightness-95 cursor-pointer ${getAvailablePillClass(
-                                            cat.available,
-                                            cat.budgeted,
-                                            cat.activity,
-                                            cat.underfunded
-                                          )}`}
-                                        >
-                                          {formatCurrency(cat.available)}
-                                        </button>
-                                      ) : (
-                                        <button
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            onFilterCategory(cat.id);
-                                          }}
-                                          className="text-[12px] tabular-nums font-medium text-slate-500 dark:text-slate-400 hover:text-[#3B5EDA] cursor-pointer"
-                                        >
-                                          {formatCurrency(cat.activity)}
-                                        </button>
-                                      )}
-                                    </div>
+                                        {/* Activity */}
+                                        <div className="text-right hidden sm:block pr-2">
+                                          <button
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              onFilterCategory(cat.id);
+                                            }}
+                                            title="View transactions in this category"
+                                            className={`text-[13px] tabular-nums hover:underline cursor-pointer ${
+                                              cat.activity === 0
+                                                ? 'text-slate-400 dark:text-slate-500'
+                                                : 'text-slate-700 dark:text-slate-300 font-medium'
+                                            }`}
+                                          >
+                                            {formatCurrency(cat.activity)}
+                                          </button>
+                                        </div>
+
+                                        {/* Available Pill */}
+                                        <div className="text-right pr-1">
+                                          {!isGroupMode ? (
+                                            <button
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setSelected({
+                                                  type: 'category',
+                                                  groupId: group.id,
+                                                  categoryId: cat.id,
+                                                });
+                                                openMoveMoney(`category:${cat.id}`, cat.available);
+                                              }}
+                                              title="Click to move money"
+                                              className={`inline-block px-2.5 py-0.5 rounded-full text-[12px] font-bold tabular-nums transition hover:brightness-95 cursor-pointer ${getAvailablePillClass(
+                                                cat.available,
+                                                cat.budgeted,
+                                                cat.activity,
+                                                cat.underfunded
+                                              )}`}
+                                            >
+                                              {formatCurrency(cat.available)}
+                                            </button>
+                                          ) : (
+                                            <>
+                                              <span className="hidden sm:inline text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                                                Pooled
+                                              </span>
+                                              <button
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  onFilterCategory(cat.id);
+                                                }}
+                                                className="sm:hidden text-[12px] tabular-nums font-medium text-slate-500 dark:text-slate-400 hover:text-[#3B5EDA] cursor-pointer"
+                                              >
+                                                {formatCurrency(cat.activity)}
+                                              </button>
+                                            </>
+                                          )}
+                                        </div>
+                                      </>
+                                    )}
                                   </div>
                                 );
                               })
@@ -1982,7 +2450,7 @@ export function BudgetPage({
               </div>
 
               {/* Grounded Budget Totals Footer */}
-              {data && displayedGroups.length > 0 && (
+              {data && displayedGroups.length > 0 && !organizeMode && (
                 <div className="grid grid-cols-[minmax(0,1fr)_96px_96px] sm:grid-cols-[minmax(0,1fr)_124px_116px_132px] items-center px-4 py-2.5 bg-[#F7F8FA] dark:bg-[#141824] border-t border-slate-200 dark:border-slate-800 text-xs font-bold tabular-nums">
                   <span className="uppercase tracking-wider text-[11px] text-slate-500">
                     Total ({formatMonthLabel(month)})
@@ -2002,6 +2470,134 @@ export function BudgetPage({
               )}
             </div>
           </div>
+
+          {/* Touch Quick-Assign Bar (appears while editing an Assigned cell) */}
+          {activeEditTarget && !organizeMode && (
+            <div
+              onMouseDown={(e) => e.preventDefault()}
+              className="shrink-0 bg-white dark:bg-[#141926] border-t-2 border-[#3B5EDA] shadow-[0_-6px_24px_rgba(15,23,42,0.12)] px-3 sm:px-4 py-2.5 space-y-2 z-20"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                    {activeEditTarget.name}
+                  </span>
+                  <span className="hidden sm:inline text-[11px] text-slate-400 truncate">
+                    {activeEditTarget.groupName}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums shrink-0 ${
+                      leftToBudget > 0
+                        ? 'bg-[#D7F5E3] text-[#116A36] dark:bg-emerald-500/20 dark:text-emerald-300'
+                        : leftToBudget < 0
+                          ? 'bg-[#FDE2E2] text-[#B91C1C] dark:bg-red-500/20 dark:text-red-300'
+                          : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                    }`}
+                  >
+                    RTA {formatCurrency(leftToBudget)}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => commitActiveEditFromBar(-1)}
+                    disabled={editableKeys.indexOf(activeEditTarget.key) <= 0}
+                    className="h-8 px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1 disabled:opacity-35 cursor-pointer"
+                    aria-label="Previous row"
+                  >
+                    <ArrowUp className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Prev</span>
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => commitActiveEditFromBar(1)}
+                    disabled={
+                      editableKeys.indexOf(activeEditTarget.key) === -1 ||
+                      editableKeys.indexOf(activeEditTarget.key) >= editableKeys.length - 1
+                    }
+                    className="h-8 px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1 disabled:opacity-35 cursor-pointer"
+                    aria-label="Next row"
+                  >
+                    <ArrowDown className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Next</span>
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => commitActiveEditFromBar()}
+                    className="h-8 px-3 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Done</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                {activeEditTarget.available < 0 && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() =>
+                      applyQuickAmount(
+                        activeEditTarget.budgeted + Math.abs(activeEditTarget.available)
+                      )
+                    }
+                    className="px-2.5 py-1.5 rounded-lg bg-[#FDE2E2] dark:bg-red-500/20 text-[#B91C1C] dark:text-red-300 text-xs font-bold whitespace-nowrap cursor-pointer"
+                  >
+                    Cover ({formatCurrency(Math.abs(activeEditTarget.available))})
+                  </button>
+                )}
+
+                {activeEditTarget.underfunded > 0 && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => applyQuickAmount(activeEditTarget.targetAmount)}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#FEF0C7] dark:bg-amber-500/20 text-[#9A5B04] dark:text-amber-300 text-xs font-bold whitespace-nowrap cursor-pointer"
+                  >
+                    Fund Target ({formatCurrency(activeEditTarget.targetAmount)})
+                  </button>
+                )}
+
+                {activeEditTarget.activity < 0 &&
+                  activeEditTarget.budgeted !== Math.abs(activeEditTarget.activity) && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => applyQuickAmount(Math.abs(activeEditTarget.activity))}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF] text-xs font-bold whitespace-nowrap cursor-pointer"
+                    >
+                      Match Spent ({formatCurrency(Math.abs(activeEditTarget.activity))})
+                    </button>
+                  )}
+
+                {[2500, 5000, 10000, 50000].map((inc) => (
+                  <button
+                    key={inc}
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => bumpActiveDraft(inc)}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold tabular-nums whitespace-nowrap cursor-pointer"
+                  >
+                    +${inc / 100}
+                  </button>
+                ))}
+
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setActiveEditDraft('0.00')}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 text-xs font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Right-Side YNAB Inspector Panel (Desktop xl+) */}
@@ -2243,12 +2839,84 @@ export function BudgetPage({
               onChange={(e) => setMoveModal((m) => ({ ...m, amountStr: e.target.value }))}
               className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-base font-bold tabular-nums outline-none focus:border-[#3B5EDA]"
             />
+            {(() => {
+              const fromOpt = budgetTargetOptions.find((o) => o.key === moveModal.fromKey);
+              const toOpt = budgetTargetOptions.find((o) => o.key === moveModal.toKey);
+              const chips: Array<{ label: string; cents: number; tone?: 'red' | 'amber' | 'neutral' }> = [];
+              if (toOpt && toOpt.available < 0) {
+                chips.push({
+                  label: `Cover ${formatCurrency(Math.abs(toOpt.available))}`,
+                  cents: Math.abs(toOpt.available),
+                  tone: 'red',
+                });
+              }
+              if (toOpt && toOpt.underfunded > 0) {
+                chips.push({
+                  label: `Fund target (${formatCurrency(toOpt.underfunded)})`,
+                  cents: toOpt.underfunded,
+                  tone: 'amber',
+                });
+              }
+              if (fromOpt && fromOpt.available > 0) {
+                chips.push({
+                  label: `All (${formatCurrency(fromOpt.available)})`,
+                  cents: fromOpt.available,
+                  tone: 'neutral',
+                });
+                if (fromOpt.available >= 200) {
+                  chips.push({
+                    label: `Half (${formatCurrency(Math.round(fromOpt.available / 2))})`,
+                    cents: Math.round(fromOpt.available / 2),
+                    tone: 'neutral',
+                  });
+                }
+              }
+              if (chips.length === 0) return null;
+              return (
+                <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                  {chips.map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() =>
+                        setMoveModal((m) => ({
+                          ...m,
+                          amountStr: centsToInputString(chip.cents),
+                          error: '',
+                        }))
+                      }
+                      className={`px-2 py-1 rounded-md text-[11px] font-bold tabular-nums transition cursor-pointer ${
+                        chip.tone === 'red'
+                          ? 'bg-[#FDE2E2] dark:bg-red-500/20 text-[#B91C1C] dark:text-red-300'
+                          : chip.tone === 'amber'
+                            ? 'bg-[#FEF0C7] dark:bg-amber-500/20 text-[#9A5B04] dark:text-amber-300'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-              From
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                From
+              </label>
+              <button
+                type="button"
+                onClick={() =>
+                  setMoveModal((m) => ({ ...m, fromKey: m.toKey, toKey: m.fromKey, error: '' }))
+                }
+                className="text-[11px] font-semibold text-[#3B5EDA] dark:text-[#7A94FF] flex items-center gap-1 hover:underline cursor-pointer"
+              >
+                <ArrowRightLeft className="w-3 h-3" />
+                Swap
+              </button>
+            </div>
             <select
               value={moveModal.fromKey}
               onChange={(e) => setMoveModal((m) => ({ ...m, fromKey: e.target.value }))}
@@ -2451,6 +3119,25 @@ export function BudgetPage({
               className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
             />
           </div>
+
+          {data && data.groups.length > 0 && (
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                Category Group
+              </label>
+              <select
+                value={catGroupId || catModal.groupId}
+                onChange={(e) => setCatGroupId(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+              >
+                {data.groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
