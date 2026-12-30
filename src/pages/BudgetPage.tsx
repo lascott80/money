@@ -43,6 +43,7 @@ import type {
   Transaction,
 } from '../lib/types';
 import { ResponsiveModal } from '../components/ResponsiveModal';
+import { BudgetKeypad, type KeypadQuickAction } from '../components/BudgetKeypad';
 import { useUndo } from '../context/UndoContext';
 
 interface BudgetPageProps {
@@ -112,8 +113,10 @@ function BudgetAmountCell({
   onEndEdit,
   onNavigate,
   suppressBlurRef,
+  externalKeypad = false,
+  previewCents,
   align = 'right',
-  placeholder = '$0.00',
+  placeholder = '0.00',
   touchPill = true,
 }: {
   value: number;
@@ -125,6 +128,8 @@ function BudgetAmountCell({
   onEndEdit?: () => void;
   onNavigate?: (delta: 1 | -1) => void;
   suppressBlurRef?: React.MutableRefObject<boolean>;
+  externalKeypad?: boolean;
+  previewCents?: number;
   align?: 'left' | 'right';
   placeholder?: string;
   touchPill?: boolean;
@@ -132,6 +137,7 @@ function BudgetAmountCell({
   const [localEditing, setLocalEditing] = useState(false);
   const [localDraft, setLocalDraft] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const pillRef = useRef<HTMLButtonElement>(null);
 
   const isControlled = controlledEditing !== undefined;
   const editing = isControlled ? controlledEditing : localEditing;
@@ -146,17 +152,22 @@ function BudgetAmountCell({
   };
 
   useEffect(() => {
-    if (editing) {
-      if (controlledDraft === undefined) {
-        setLocalDraft(centsToInputString(value));
-      }
+    if (!editing) return;
+    if (externalKeypad) {
       requestAnimationFrame(() => {
-        inputRef.current?.focus();
-        inputRef.current?.select();
-        inputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        pillRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       });
+      return;
     }
-  }, [editing]);
+    if (controlledDraft === undefined) {
+      setLocalDraft(centsToInputString(value));
+    }
+    requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+      inputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  }, [editing, externalKeypad]);
 
   const startEdit = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -200,6 +211,21 @@ function BudgetAmountCell({
       await onSave(next);
     }
   };
+
+  if (editing && externalKeypad) {
+    return (
+      <button
+        ref={pillRef}
+        type="button"
+        onClick={(e) => e.stopPropagation()}
+        className={`min-w-[88px] sm:min-w-[100px] min-h-[34px] px-2.5 py-1 rounded-lg text-[13px] font-bold tabular-nums bg-[#EEF2FF] dark:bg-indigo-500/25 border-2 border-[#3B5EDA] text-[#1E2952] dark:text-white shadow-xs transition ${
+          align === 'right' ? 'text-right' : 'text-left'
+        }`}
+      >
+        {formatCurrency(previewCents ?? value)}
+      </button>
+    );
+  }
 
   if (editing) {
     return (
@@ -247,9 +273,10 @@ function BudgetAmountCell({
 
   return (
     <button
+      ref={pillRef}
       type="button"
       onClick={startEdit}
-      className={`min-w-[80px] sm:min-w-[92px] min-h-[34px] xl:min-h-[28px] px-2.5 py-1 xl:py-0.5 rounded-lg xl:rounded-md text-[13px] font-semibold xl:font-medium tabular-nums transition cursor-text ${
+      className={`min-w-[80px] sm:min-w-[92px] min-h-[34px] xl:min-h-[28px] px-2.5 py-1 xl:py-0.5 rounded-lg xl:rounded-md text-[13px] font-semibold xl:font-medium tabular-nums transition cursor-text select-none touch-manipulation ${
         touchPill
           ? 'border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/85 dark:bg-slate-800/50 active:border-[#3B5EDA] active:bg-white xl:border-transparent xl:bg-transparent xl:hover:border-slate-300 dark:xl:hover:border-slate-600 xl:hover:bg-white dark:xl:hover:bg-slate-800'
           : 'border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:border-[#3B5EDA]'
@@ -369,12 +396,17 @@ export function BudgetPage({
   const [inspectorTx, setInspectorTx] = useState<Transaction[]>([]);
   const [loadingInspectorTx, setLoadingInspectorTx] = useState(false);
 
-  // Keyboard & Touch Quick-Assign flow across Assigned inputs
+  // Keyboard & Touch Calculator Keypad flow across Assigned & Expected Income inputs
   const [activeEditKey, setActiveEditKey] = useState<string | null>(null);
   const [activeEditDraft, setActiveEditDraft] = useState('');
-  const [incomeEditing, setIncomeEditing] = useState(false);
+  const [keypadMode, setKeypadMode] = useState(false);
+  const [keypadFresh, setKeypadFresh] = useState(true);
   const [organizeMode, setOrganizeMode] = useState(false);
   const suppressBlurRef = useRef(false);
+
+  const shouldUseTouchKeypad = () =>
+    typeof window !== 'undefined' &&
+    (window.innerWidth < 1280 || window.matchMedia('(pointer: coarse)').matches);
 
   // Notes & Target draft in Inspector
   const [notesDraft, setNotesDraft] = useState('');
@@ -621,9 +653,23 @@ export function BudgetPage({
     [data]
   );
 
-  // Active editing target details (powers the Touch Quick-Assign Bar)
+  // Active editing target details (powers both Desktop Quick-Assign and Touch Calculator Keypad)
   const activeEditTarget = useMemo(() => {
     if (!activeEditKey || !data) return null;
+    if (activeEditKey === 'income') {
+      return {
+        key: 'income',
+        targetType: 'income' as const,
+        targetId: 0,
+        name: 'Expected Income',
+        groupName: formatMonthLabel(month),
+        budgeted: data.income.budgeted,
+        activity: data.income.actual,
+        available: data.summary.left_to_budget,
+        targetAmount: 0,
+        underfunded: 0,
+      };
+    }
     if (activeEditKey.startsWith('group:')) {
       const gid = Number(activeEditKey.slice(6));
       const g = data.groups.find((x) => x.id === gid);
@@ -662,11 +708,12 @@ export function BudgetPage({
       }
     }
     return null;
-  }, [activeEditKey, data]);
+  }, [activeEditKey, data, month]);
 
   const getValueForEditKey = useCallback(
     (key: string): number => {
       if (!data) return 0;
+      if (key === 'income') return data.income.budgeted;
       if (key.startsWith('group:')) {
         const gid = Number(key.slice(6));
         return data.groups.find((g) => g.id === gid)?.budgeted ?? 0;
@@ -683,32 +730,41 @@ export function BudgetPage({
     [data]
   );
 
-  const navigateEditCell = (currentKey: string, delta: 1 | -1) => {
-    const idx = editableKeys.indexOf(currentKey);
-    if (idx === -1) {
-      setActiveEditKey(null);
-      return;
-    }
-    const nextIdx = idx + delta;
-    if (nextIdx >= 0 && nextIdx < editableKeys.length) {
-      const nextKey = editableKeys[nextIdx];
-      setActiveEditKey(nextKey);
-      setActiveEditDraft(centsToInputString(getValueForEditKey(nextKey)));
-      selectByEditKey(nextKey);
-    } else {
-      setActiveEditKey(null);
-    }
-  };
-
   const evaluateActiveDraftCents = (baseValue: number, rawDraft: string): number => {
     const trimmed = rawDraft.trim();
+    if (!trimmed) return 0;
     if (trimmed.startsWith('+') || trimmed.startsWith('-')) {
       return Math.max(0, baseValue + evaluateCurrencyExpression(trimmed));
     }
     return Math.max(0, evaluateCurrencyExpression(trimmed));
   };
 
-  const commitActiveEditFromBar = async (navDelta?: 1 | -1) => {
+  const activePreviewCents = activeEditTarget
+    ? evaluateActiveDraftCents(activeEditTarget.budgeted, activeEditDraft)
+    : 0;
+
+  const navigateEditCell = (currentKey: string, delta: 1 | -1) => {
+    const idx = editableKeys.indexOf(currentKey);
+    if (idx === -1) {
+      setActiveEditKey(null);
+      setKeypadMode(false);
+      return;
+    }
+    const nextIdx = idx + delta;
+    if (nextIdx >= 0 && nextIdx < editableKeys.length) {
+      const nextKey = editableKeys[nextIdx];
+      const nextVal = getValueForEditKey(nextKey);
+      setActiveEditKey(nextKey);
+      setActiveEditDraft(keypadMode ? (nextVal > 0 ? centsToInputString(nextVal) : '') : centsToInputString(nextVal));
+      setKeypadFresh(true);
+      selectByEditKey(nextKey);
+    } else {
+      setActiveEditKey(null);
+      setKeypadMode(false);
+    }
+  };
+
+  const commitActiveEdit = async (navDelta?: 1 | -1) => {
     if (!activeEditTarget) return;
     suppressBlurRef.current = true;
     requestAnimationFrame(() => {
@@ -716,14 +772,97 @@ export function BudgetPage({
     });
     const nextCents = evaluateActiveDraftCents(activeEditTarget.budgeted, activeEditDraft);
     const { key, targetType, targetId, budgeted, name } = activeEditTarget;
-    if (navDelta) {
+    if (navDelta && targetType !== 'income') {
       navigateEditCell(key, navDelta);
     } else {
       setActiveEditKey(null);
+      setKeypadMode(false);
     }
     if (nextCents !== budgeted) {
-      await handleSaveAllocation(targetType, targetId, nextCents, budgeted, name);
+      if (targetType === 'income') {
+        await handleSaveIncomeBudget(nextCents);
+      } else {
+        await handleSaveAllocation(targetType, targetId, nextCents, budgeted, name);
+      }
     }
+  };
+
+  const beginEditCell = async (key: string, currentCents: number, selectTarget?: SelectedTarget) => {
+    // If switching directly from another touch keypad cell, save the previous one first
+    if (keypadMode && activeEditTarget && activeEditTarget.key !== key) {
+      const prevCents = evaluateActiveDraftCents(activeEditTarget.budgeted, activeEditDraft);
+      if (prevCents !== activeEditTarget.budgeted) {
+        if (activeEditTarget.targetType === 'income') {
+          await handleSaveIncomeBudget(prevCents);
+        } else {
+          await handleSaveAllocation(
+            activeEditTarget.targetType,
+            activeEditTarget.targetId,
+            prevCents,
+            activeEditTarget.budgeted,
+            activeEditTarget.name
+          );
+        }
+      }
+    }
+    const useKeypad = shouldUseTouchKeypad();
+    setKeypadMode(useKeypad);
+    setKeypadFresh(true);
+    setActiveEditDraft(useKeypad ? (currentCents > 0 ? centsToInputString(currentCents) : '') : centsToInputString(currentCents));
+    setActiveEditKey(key);
+    if (selectTarget) setSelected(selectTarget);
+  };
+
+  const handleKeypadKey = (token: string) => {
+    if (!activeEditTarget) return;
+    if (token === 'clear') {
+      setActiveEditDraft('');
+      setKeypadFresh(false);
+      return;
+    }
+    if (token === 'backspace') {
+      setKeypadFresh(false);
+      setActiveEditDraft((prev) => prev.slice(0, -1));
+      return;
+    }
+    if (token === '+' || token === '-') {
+      setKeypadFresh(false);
+      setActiveEditDraft((prev) => {
+        const trimmed = prev.trim();
+        if (!trimmed) return activeEditTarget.budgeted > 0 ? `${centsToInputString(activeEditTarget.budgeted)}${token}` : '';
+        if (trimmed.endsWith('+') || trimmed.endsWith('-')) return `${trimmed.slice(0, -1)}${token}`;
+        return `${trimmed}${token}`;
+      });
+      return;
+    }
+
+    // Digits or decimal point
+    setActiveEditDraft((prev) => {
+      const base = keypadFresh ? '' : prev;
+      // Split on last operator to validate current number segment
+      const parts = base.split(/[+-]/);
+      const currentSegment = parts[parts.length - 1] ?? '';
+
+      if (token === '.') {
+        if (currentSegment.includes('.')) return base;
+        return currentSegment === '' ? `${base}0.` : `${base}.`;
+      }
+
+      // Limit fractional digits to 2 places
+      const dotIdx = currentSegment.indexOf('.');
+      if (dotIdx !== -1) {
+        const decimals = currentSegment.length - dotIdx - 1;
+        if (decimals >= 2) return base;
+        if (token === '00') {
+          return decimals === 1 ? `${base}0` : `${base}00`;
+        }
+      }
+
+      if (currentSegment === '0' && (token === '0' || token === '00')) return base;
+      if (currentSegment === '' && token === '00') return base;
+      return `${base}${token}`;
+    });
+    setKeypadFresh(false);
   };
 
   const bumpActiveDraft = (deltaCents: number) => {
@@ -731,21 +870,61 @@ export function BudgetPage({
     const currentCents = evaluateActiveDraftCents(activeEditTarget.budgeted, activeEditDraft);
     const nextCents = Math.max(0, currentCents + deltaCents);
     setActiveEditDraft(centsToInputString(nextCents));
+    setKeypadFresh(false);
   };
 
   const applyQuickAmount = async (cents: number) => {
     if (!activeEditTarget) return;
     const clamped = Math.max(0, cents);
-    setActiveEditDraft(centsToInputString(clamped));
+    setActiveEditDraft(clamped > 0 ? centsToInputString(clamped) : '');
+    setKeypadFresh(true);
     if (clamped !== activeEditTarget.budgeted) {
-      await handleSaveAllocation(
-        activeEditTarget.targetType,
-        activeEditTarget.targetId,
-        clamped,
-        activeEditTarget.budgeted,
-        activeEditTarget.name
-      );
+      if (activeEditTarget.targetType === 'income') {
+        await handleSaveIncomeBudget(clamped);
+      } else {
+        await handleSaveAllocation(
+          activeEditTarget.targetType,
+          activeEditTarget.targetId,
+          clamped,
+          activeEditTarget.budgeted,
+          activeEditTarget.name
+        );
+      }
     }
+  };
+
+  // Ordered selectable rows for stepping Prev / Next inside the Inspector Drawer
+  const selectableTargets = useMemo<Array<NonNullable<SelectedTarget>>>(() => {
+    if (!data) return [];
+    const list: Array<NonNullable<SelectedTarget>> = [];
+    for (const g of displayedGroups) {
+      if (g.budget_mode === 'group') {
+        list.push({ type: 'group', groupId: g.id });
+      }
+      if (!(collapsed[g.id] ?? false)) {
+        for (const c of g.categories) {
+          list.push({ type: 'category', groupId: g.id, categoryId: c.id });
+        }
+      }
+    }
+    return list;
+  }, [data, displayedGroups, collapsed]);
+
+  const selectedIndex = useMemo(() => {
+    if (!selected) return -1;
+    return selectableTargets.findIndex((t) =>
+      t.type === 'group' && selected.type === 'group'
+        ? t.groupId === selected.groupId
+        : t.type === 'category' && selected.type === 'category'
+          ? t.categoryId === selected.categoryId
+          : false
+    );
+  }, [selected, selectableTargets]);
+
+  const stepSelectedRow = (delta: -1 | 1) => {
+    if (selectedIndex === -1) return;
+    const next = selectableTargets[selectedIndex + delta];
+    if (next) setSelected(next);
   };
 
   // Touch-friendly ↑ / ↓ reordering for Organize Mode
@@ -1113,6 +1292,9 @@ export function BudgetPage({
   };
 
   const handleSelectRow = (target: SelectedTarget) => {
+    if (keypadMode && activeEditTarget) {
+      void commitActiveEdit();
+    }
     setSelected(target);
     // Open slide-up mobile detail sheet on screens smaller than xl (where sidebar inspector is hidden)
     if (window.innerWidth < 1280) {
@@ -1176,21 +1358,59 @@ export function BudgetPage({
                   )}
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-slate-500">Assigned in {formatMonthLabel(month)}</span>
-                    <BudgetAmountCell
-                      value={selectedCategory.budgeted}
-                      touchPill={false}
-                      onSave={(cents) =>
-                        handleSaveAllocation(
-                          'category',
-                          selectedCategory.id,
-                          cents,
-                          selectedCategory.budgeted,
-                          selectedCategory.name
-                        )
-                      }
-                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (shouldUseTouchKeypad()) {
+                          setMobileDetailOpen(false);
+                          beginEditCell(`category:${selectedCategory.id}`, selectedCategory.budgeted, {
+                            type: 'category',
+                            groupId: selectedGroup.id,
+                            categoryId: selectedCategory.id,
+                          });
+                        }
+                      }}
+                      className="xl:hidden min-w-[92px] min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-right text-[13px] font-bold tabular-nums text-slate-800 dark:text-slate-100 active:border-[#3B5EDA] cursor-pointer"
+                    >
+                      {formatCurrency(selectedCategory.budgeted)}
+                    </button>
+                    <div className="hidden xl:block">
+                      <BudgetAmountCell
+                        value={selectedCategory.budgeted}
+                        touchPill={false}
+                        onSave={(cents) =>
+                          handleSaveAllocation(
+                            'category',
+                            selectedCategory.id,
+                            cents,
+                            selectedCategory.budgeted,
+                            selectedCategory.name
+                          )
+                        }
+                      />
+                    </div>
                   </div>
-                  <div className="flex justify-between">
+                  <div className="flex items-center gap-1.5 pt-1">
+                    {[2500, 5000, 10000].map((inc) => (
+                      <button
+                        key={inc}
+                        type="button"
+                        onClick={() =>
+                          handleSaveAllocation(
+                            'category',
+                            selectedCategory.id,
+                            selectedCategory.budgeted + inc,
+                            selectedCategory.budgeted,
+                            selectedCategory.name
+                          )
+                        }
+                        className="flex-1 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold tabular-nums transition cursor-pointer"
+                      >
+                        +${inc / 100}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex justify-between pt-1">
                     <span className="text-slate-500">Activity</span>
                     <span className="font-semibold tabular-nums">
                       {formatCurrency(selectedCategory.activity)}
@@ -1270,26 +1490,31 @@ export function BudgetPage({
                   <Target className="w-3.5 h-3.5 text-[#3B5EDA]" />
                   Monthly Target
                 </span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  placeholder="0.00"
-                  value={targetDraft}
-                  onChange={(e) => setTargetDraft(e.target.value)}
-                  onBlur={() => {
-                    const cents = Math.max(0, evaluateCurrencyExpression(targetDraft));
-                    if (cents !== selectedCategory.target_amount) {
-                      saveInspectorMeta({ target_amount: cents });
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
-                  }}
-                  className="w-24 px-2 py-1 rounded-md bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-right font-semibold tabular-nums outline-none focus:border-[#3B5EDA]"
-                />
+                <div className="relative w-28">
+                  <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
+                    $
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    value={targetDraft}
+                    onChange={(e) => setTargetDraft(e.target.value)}
+                    onBlur={() => {
+                      const cents = Math.max(0, evaluateCurrencyExpression(targetDraft));
+                      if (cents !== selectedCategory.target_amount) {
+                        saveInspectorMeta({ target_amount: cents });
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                    }}
+                    className="w-full min-h-[34px] pl-6 pr-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[13px] text-right font-semibold tabular-nums outline-none focus:border-[#3B5EDA]"
+                  />
+                </div>
               </div>
 
-              <label className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 cursor-pointer">
+              <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-slate-100 dark:border-slate-800">
                 <div>
                   <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1">
                     <RefreshCw className="w-3 h-3 text-[#3B5EDA]" />
@@ -1297,13 +1522,24 @@ export function BudgetPage({
                   </div>
                   <div className="text-[11px] text-slate-400">Carry unspent balance to next month</div>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={selectedCategory.rollover === 1}
-                  onChange={(e) => saveInspectorMeta({ rollover: e.target.checked })}
-                  className="h-4 w-4 accent-[#3B5EDA] rounded cursor-pointer"
-                />
-              </label>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={selectedCategory.rollover === 1}
+                  onClick={() => saveInspectorMeta({ rollover: selectedCategory.rollover !== 1 })}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    selectedCategory.rollover === 1
+                      ? 'bg-[#3B5EDA]'
+                      : 'bg-slate-200 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                      selectedCategory.rollover === 1 ? 'translate-x-[22px]' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
           )}
 
@@ -1397,24 +1633,65 @@ export function BudgetPage({
                   {selectedGroup.budget_mode === 'group' ? 'Assigned' : 'Total Assigned'}
                 </span>
                 {selectedGroup.budget_mode === 'group' ? (
-                  <BudgetAmountCell
-                    value={selectedGroup.budgeted}
-                    touchPill={false}
-                    onSave={(cents) =>
-                      handleSaveAllocation(
-                        'group',
-                        selectedGroup.id,
-                        cents,
-                        selectedGroup.budgeted,
-                        selectedGroup.name
-                      )
-                    }
-                  />
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (shouldUseTouchKeypad()) {
+                          setMobileDetailOpen(false);
+                          beginEditCell(`group:${selectedGroup.id}`, selectedGroup.budgeted, {
+                            type: 'group',
+                            groupId: selectedGroup.id,
+                          });
+                        }
+                      }}
+                      className="xl:hidden min-w-[92px] min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-right text-[13px] font-bold tabular-nums text-slate-800 dark:text-slate-100 active:border-[#3B5EDA] cursor-pointer"
+                    >
+                      {formatCurrency(selectedGroup.budgeted)}
+                    </button>
+                    <div className="hidden xl:block">
+                      <BudgetAmountCell
+                        value={selectedGroup.budgeted}
+                        touchPill={false}
+                        onSave={(cents) =>
+                          handleSaveAllocation(
+                            'group',
+                            selectedGroup.id,
+                            cents,
+                            selectedGroup.budgeted,
+                            selectedGroup.name
+                          )
+                        }
+                      />
+                    </div>
+                  </>
                 ) : (
                   <span className="font-semibold tabular-nums">{formatCurrency(selectedGroup.budgeted)}</span>
                 )}
               </div>
-              <div className="flex justify-between">
+              {selectedGroup.budget_mode === 'group' && (
+                <div className="flex items-center gap-1.5 pt-1">
+                  {[2500, 5000, 10000].map((inc) => (
+                    <button
+                      key={inc}
+                      type="button"
+                      onClick={() =>
+                        handleSaveAllocation(
+                          'group',
+                          selectedGroup.id,
+                          selectedGroup.budgeted + inc,
+                          selectedGroup.budgeted,
+                          selectedGroup.name
+                        )
+                      }
+                      className="flex-1 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold tabular-nums transition cursor-pointer"
+                    >
+                      +${inc / 100}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="flex justify-between pt-1">
                 <span className="text-slate-500">Total Activity</span>
                 <span className="font-semibold tabular-nums">{formatCurrency(selectedGroup.activity)}</span>
               </div>
@@ -1500,26 +1777,31 @@ export function BudgetPage({
                   <Target className="w-3.5 h-3.5 text-[#3B5EDA]" />
                   Group Target
                 </span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  placeholder="0.00"
-                  value={targetDraft}
-                  onChange={(e) => setTargetDraft(e.target.value)}
-                  onBlur={() => {
-                    const cents = Math.max(0, evaluateCurrencyExpression(targetDraft));
-                    if (cents !== selectedGroup.target_amount) {
-                      saveInspectorMeta({ target_amount: cents });
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
-                  }}
-                  className="w-24 px-2 py-1 rounded-md bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-right font-semibold tabular-nums outline-none focus:border-[#3B5EDA]"
-                />
+                <div className="relative w-28">
+                  <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
+                    $
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    value={targetDraft}
+                    onChange={(e) => setTargetDraft(e.target.value)}
+                    onBlur={() => {
+                      const cents = Math.max(0, evaluateCurrencyExpression(targetDraft));
+                      if (cents !== selectedGroup.target_amount) {
+                        saveInspectorMeta({ target_amount: cents });
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                    }}
+                    className="w-full min-h-[34px] pl-6 pr-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[13px] text-right font-semibold tabular-nums outline-none focus:border-[#3B5EDA]"
+                  />
+                </div>
               </div>
 
-              <label className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 cursor-pointer">
+              <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-slate-100 dark:border-slate-800">
                 <div>
                   <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1">
                     <RefreshCw className="w-3 h-3 text-[#3B5EDA]" />
@@ -1527,13 +1809,24 @@ export function BudgetPage({
                   </div>
                   <div className="text-[11px] text-slate-400">Carry unspent pool to next month</div>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={selectedGroup.rollover === 1}
-                  onChange={(e) => saveInspectorMeta({ rollover: e.target.checked })}
-                  className="h-4 w-4 accent-[#3B5EDA] rounded cursor-pointer"
-                />
-              </label>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={selectedGroup.rollover === 1}
+                  onClick={() => saveInspectorMeta({ rollover: selectedGroup.rollover !== 1 })}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    selectedGroup.rollover === 1
+                      ? 'bg-[#3B5EDA]'
+                      : 'bg-slate-200 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                      selectedGroup.rollover === 1 ? 'translate-x-[22px]' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
           )}
 
@@ -1643,10 +1936,10 @@ export function BudgetPage({
 
               {/* Compact Expected Income Pill — tap anywhere to edit */}
               <div
-                onClick={() => {
-                  if (!incomeEditing) {
-                    setActiveEditKey(null);
-                    setIncomeEditing(true);
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (activeEditKey !== 'income') {
+                    beginEditCell('income', data.income.budgeted);
                   }
                 }}
                 role="button"
@@ -1654,12 +1947,12 @@ export function BudgetPage({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    setIncomeEditing(true);
+                    beginEditCell('income', data.income.budgeted);
                   }
                 }}
                 title="Tap to edit expected monthly income"
                 className={`px-3 py-1.5 rounded-xl bg-[#F7F8FA] dark:bg-[#161B26] border transition flex items-center gap-2.5 text-xs cursor-pointer ${
-                  incomeEditing
+                  activeEditKey === 'income'
                     ? 'border-[#3B5EDA] ring-2 ring-[#3B5EDA]/15'
                     : 'border-slate-200/80 dark:border-slate-800 hover:border-[#3B5EDA]/60'
                 }`}
@@ -1677,12 +1970,17 @@ export function BudgetPage({
                 </div>
                 <BudgetAmountCell
                   value={data.income.budgeted}
-                  controlledEditing={incomeEditing}
-                  onRequestEdit={() => {
-                    setActiveEditKey(null);
-                    setIncomeEditing(true);
+                  controlledEditing={activeEditKey === 'income'}
+                  controlledDraft={activeEditKey === 'income' ? activeEditDraft : undefined}
+                  onDraftChange={activeEditKey === 'income' ? setActiveEditDraft : undefined}
+                  externalKeypad={keypadMode}
+                  previewCents={activeEditKey === 'income' ? activePreviewCents : undefined}
+                  suppressBlurRef={suppressBlurRef}
+                  onRequestEdit={() => beginEditCell('income', data.income.budgeted)}
+                  onEndEdit={() => {
+                    setActiveEditKey((k) => (k === 'income' ? null : k));
+                    setKeypadMode(false);
                   }}
-                  onEndEdit={() => setIncomeEditing(false)}
                   onSave={handleSaveIncomeBudget}
                 />
               </div>
@@ -1875,7 +2173,16 @@ export function BudgetPage({
           )}
 
           {/* Scrollable Framed Budget Sheet */}
-          <div className="flex-1 overflow-y-auto sm:px-4 md:px-5 py-2 sm:py-3">
+          <div
+            onClick={() => {
+              if (keypadMode && activeEditTarget) {
+                commitActiveEdit();
+              }
+            }}
+            className={`flex-1 overflow-y-auto sm:px-4 md:px-5 py-2 sm:py-3 ${
+              keypadMode && activeEditTarget ? 'pb-[330px] sm:pb-[330px]' : ''
+            }`}
+          >
             <div className="bg-white dark:bg-[#0F1219] sm:rounded-xl border-y sm:border border-slate-200/90 dark:border-slate-800 sm:shadow-2xs overflow-hidden">
               {/* Sticky Column Headers */}
               {organizeMode ? (
@@ -2108,14 +2415,19 @@ export function BudgetPage({
                                     controlledEditing={activeEditKey === groupEditKey}
                                     controlledDraft={activeEditKey === groupEditKey ? activeEditDraft : undefined}
                                     onDraftChange={activeEditKey === groupEditKey ? setActiveEditDraft : undefined}
+                                    externalKeypad={keypadMode}
+                                    previewCents={activeEditKey === groupEditKey ? activePreviewCents : undefined}
                                     suppressBlurRef={suppressBlurRef}
-                                    onRequestEdit={() => {
-                                      setIncomeEditing(false);
-                                      setSelected({ type: 'group', groupId: group.id });
-                                      setActiveEditDraft(centsToInputString(group.budgeted));
-                                      setActiveEditKey(groupEditKey);
+                                    onRequestEdit={() =>
+                                      beginEditCell(groupEditKey, group.budgeted, {
+                                        type: 'group',
+                                        groupId: group.id,
+                                      })
+                                    }
+                                    onEndEdit={() => {
+                                      setActiveEditKey((k) => (k === groupEditKey ? null : k));
+                                      setKeypadMode(false);
                                     }}
-                                    onEndEdit={() => setActiveEditKey((k) => (k === groupEditKey ? null : k))}
                                     onNavigate={(d) => navigateEditCell(groupEditKey, d)}
                                     onSave={(cents) =>
                                       handleSaveAllocation('group', group.id, cents, group.budgeted, group.name)
@@ -2347,20 +2659,22 @@ export function BudgetPage({
                                               onDraftChange={
                                                 activeEditKey === catEditKey ? setActiveEditDraft : undefined
                                               }
+                                              externalKeypad={keypadMode}
+                                              previewCents={
+                                                activeEditKey === catEditKey ? activePreviewCents : undefined
+                                              }
                                               suppressBlurRef={suppressBlurRef}
-                                              onRequestEdit={() => {
-                                                setIncomeEditing(false);
-                                                setSelected({
+                                              onRequestEdit={() =>
+                                                beginEditCell(catEditKey, cat.budgeted, {
                                                   type: 'category',
                                                   groupId: group.id,
                                                   categoryId: cat.id,
-                                                });
-                                                setActiveEditDraft(centsToInputString(cat.budgeted));
-                                                setActiveEditKey(catEditKey);
-                                              }}
-                                              onEndEdit={() =>
-                                                setActiveEditKey((k) => (k === catEditKey ? null : k))
+                                                })
                                               }
+                                              onEndEdit={() => {
+                                                setActiveEditKey((k) => (k === catEditKey ? null : k));
+                                                setKeypadMode(false);
+                                              }}
                                               onNavigate={(d) => navigateEditCell(catEditKey, d)}
                                               onSave={(cents) =>
                                                 handleSaveAllocation(
@@ -2471,133 +2785,77 @@ export function BudgetPage({
             </div>
           </div>
 
-          {/* Touch Quick-Assign Bar (appears while editing an Assigned cell) */}
-          {activeEditTarget && !organizeMode && (
-            <div
-              onMouseDown={(e) => e.preventDefault()}
-              className="shrink-0 bg-white dark:bg-[#141926] border-t-2 border-[#3B5EDA] shadow-[0_-6px_24px_rgba(15,23,42,0.12)] px-3 sm:px-4 py-2.5 space-y-2 z-20"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0 flex items-center gap-2">
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
-                    {activeEditTarget.name}
-                  </span>
-                  <span className="hidden sm:inline text-[11px] text-slate-400 truncate">
-                    {activeEditTarget.groupName}
-                  </span>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums shrink-0 ${
-                      leftToBudget > 0
-                        ? 'bg-[#D7F5E3] text-[#116A36] dark:bg-emerald-500/20 dark:text-emerald-300'
-                        : leftToBudget < 0
-                          ? 'bg-[#FDE2E2] text-[#B91C1C] dark:bg-red-500/20 dark:text-red-300'
-                          : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
-                    }`}
-                  >
-                    RTA {formatCurrency(leftToBudget)}
-                  </span>
-                </div>
+          {/* Custom YNAB-style Touch Calculator Keypad (replaces OS keyboard on iPad / phone) */}
+          {keypadMode && activeEditTarget && !organizeMode && (() => {
+            const quickActions: KeypadQuickAction[] = [];
+            if (activeEditTarget.targetType === 'income') {
+              if (data && data.income.actual > 0 && data.income.actual !== activeEditTarget.budgeted) {
+                quickActions.push({
+                  label: `Match Actual (${formatCurrency(data.income.actual)})`,
+                  cents: data.income.actual,
+                  tone: 'indigo',
+                });
+              }
+            } else {
+              if (activeEditTarget.available < 0) {
+                quickActions.push({
+                  label: `Cover (${formatCurrency(Math.abs(activeEditTarget.available))})`,
+                  cents: activeEditTarget.budgeted + Math.abs(activeEditTarget.available),
+                  tone: 'red',
+                });
+              }
+              if (activeEditTarget.underfunded > 0) {
+                quickActions.push({
+                  label: `Fund Target (${formatCurrency(activeEditTarget.targetAmount)})`,
+                  cents: activeEditTarget.targetAmount,
+                  tone: 'amber',
+                });
+              }
+              if (
+                activeEditTarget.activity < 0 &&
+                activeEditTarget.budgeted !== Math.abs(activeEditTarget.activity)
+              ) {
+                quickActions.push({
+                  label: `Match Spent (${formatCurrency(Math.abs(activeEditTarget.activity))})`,
+                  cents: Math.abs(activeEditTarget.activity),
+                  tone: 'indigo',
+                });
+              }
+            }
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => commitActiveEditFromBar(-1)}
-                    disabled={editableKeys.indexOf(activeEditTarget.key) <= 0}
-                    className="h-8 px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1 disabled:opacity-35 cursor-pointer"
-                    aria-label="Previous row"
-                  >
-                    <ArrowUp className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Prev</span>
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => commitActiveEditFromBar(1)}
-                    disabled={
-                      editableKeys.indexOf(activeEditTarget.key) === -1 ||
-                      editableKeys.indexOf(activeEditTarget.key) >= editableKeys.length - 1
-                    }
-                    className="h-8 px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1 disabled:opacity-35 cursor-pointer"
-                    aria-label="Next row"
-                  >
-                    <ArrowDown className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Next</span>
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => commitActiveEditFromBar()}
-                    className="h-8 px-3 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Done</span>
-                  </button>
-                </div>
-              </div>
+            const deltaCents = activePreviewCents - activeEditTarget.budgeted;
+            const rtaPreviewCents =
+              activeEditTarget.targetType === 'income'
+                ? leftToBudget + deltaCents
+                : leftToBudget - deltaCents;
 
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-                {activeEditTarget.available < 0 && (
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() =>
-                      applyQuickAmount(
-                        activeEditTarget.budgeted + Math.abs(activeEditTarget.available)
-                      )
-                    }
-                    className="px-2.5 py-1.5 rounded-lg bg-[#FDE2E2] dark:bg-red-500/20 text-[#B91C1C] dark:text-red-300 text-xs font-bold whitespace-nowrap cursor-pointer"
-                  >
-                    Cover ({formatCurrency(Math.abs(activeEditTarget.available))})
-                  </button>
-                )}
+            const isRowCell = activeEditTarget.targetType !== 'income';
+            const rowIdx = isRowCell ? editableKeys.indexOf(activeEditTarget.key) : -1;
 
-                {activeEditTarget.underfunded > 0 && (
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => applyQuickAmount(activeEditTarget.targetAmount)}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#FEF0C7] dark:bg-amber-500/20 text-[#9A5B04] dark:text-amber-300 text-xs font-bold whitespace-nowrap cursor-pointer"
-                  >
-                    Fund Target ({formatCurrency(activeEditTarget.targetAmount)})
-                  </button>
-                )}
-
-                {activeEditTarget.activity < 0 &&
-                  activeEditTarget.budgeted !== Math.abs(activeEditTarget.activity) && (
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => applyQuickAmount(Math.abs(activeEditTarget.activity))}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF] text-xs font-bold whitespace-nowrap cursor-pointer"
-                    >
-                      Match Spent ({formatCurrency(Math.abs(activeEditTarget.activity))})
-                    </button>
-                  )}
-
-                {[2500, 5000, 10000, 50000].map((inc) => (
-                  <button
-                    key={inc}
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => bumpActiveDraft(inc)}
-                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold tabular-nums whitespace-nowrap cursor-pointer"
-                  >
-                    +${inc / 100}
-                  </button>
-                ))}
-
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setActiveEditDraft('0.00')}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 text-xs font-semibold whitespace-nowrap cursor-pointer"
-                >
-                  Clear
-                </button>
-              </div>
-            </div>
-          )}
+            return (
+              <BudgetKeypad
+                open
+                title={activeEditTarget.name}
+                subtitle={activeEditTarget.groupName}
+                expression={activeEditDraft}
+                previewCents={activePreviewCents}
+                rtaPreviewCents={rtaPreviewCents}
+                quickActions={quickActions}
+                canPrev={isRowCell && rowIdx > 0}
+                canNext={isRowCell && rowIdx !== -1 && rowIdx < editableKeys.length - 1}
+                onKey={handleKeypadKey}
+                onBump={bumpActiveDraft}
+                onQuickAmount={applyQuickAmount}
+                onPrev={isRowCell ? () => commitActiveEdit(-1) : undefined}
+                onNext={isRowCell ? () => commitActiveEdit(1) : undefined}
+                onDone={() => commitActiveEdit()}
+                onCancel={() => {
+                  setActiveEditKey(null);
+                  setKeypadMode(false);
+                }}
+              />
+            );
+          })()}
         </div>
 
         {/* Right-Side YNAB Inspector Panel (Desktop xl+) */}
@@ -2792,24 +3050,49 @@ export function BudgetPage({
         variant="drawer"
         title={selectedCategory ? selectedCategory.name : selectedGroup?.name || ''}
         subtitle={selectedCategory ? selectedGroup?.name : 'Category Group'}
+        bodyClassName="bg-[#F7F8FA] dark:bg-[#131722]"
         onClose={() => setMobileDetailOpen(false)}
         headerRight={
-          <button
-            onClick={() => {
-              setMobileDetailOpen(false);
-              if (selectedCategory && selectedGroup) {
-                openCatModal(selectedGroup.id, selectedCategory);
-              } else if (selectedGroup) {
-                openGroupModal(selectedGroup);
-              }
-            }}
-            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
-          >
-            Edit
-          </button>
+          <div className="flex items-center gap-1">
+            {selectedIndex !== -1 && (
+              <div className="flex items-center rounded-lg bg-white/10 overflow-hidden mr-0.5">
+                <button
+                  type="button"
+                  disabled={selectedIndex <= 0}
+                  onClick={() => stepSelectedRow(-1)}
+                  aria-label="Previous category"
+                  className="p-1.5 text-indigo-100 hover:bg-white/15 disabled:opacity-30 transition cursor-pointer"
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedIndex >= selectableTargets.length - 1}
+                  onClick={() => stepSelectedRow(1)}
+                  aria-label="Next category"
+                  className="p-1.5 text-indigo-100 hover:bg-white/15 border-l border-white/10 disabled:opacity-30 transition cursor-pointer"
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+            <button
+              onClick={() => {
+                setMobileDetailOpen(false);
+                if (selectedCategory && selectedGroup) {
+                  openCatModal(selectedGroup.id, selectedCategory);
+                } else if (selectedGroup) {
+                  openGroupModal(selectedGroup);
+                }
+              }}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
+            >
+              Edit
+            </button>
+          </div>
         }
       >
-        <div className="p-4 bg-[#F7F8FA] dark:bg-[#131722]">{renderSelectedDetailContent()}</div>
+        <div className="p-4">{renderSelectedDetailContent()}</div>
       </ResponsiveModal>
 
       {/* Move Money Dialog */}
