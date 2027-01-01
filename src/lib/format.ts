@@ -7,13 +7,40 @@ export function formatCurrency(cents: number, opts?: { showSign?: boolean }): st
     maximumFractionDigits: 2,
   }).format(abs);
 
-  if (cents < 0) return `-${formatted}`;
+  if (cents < 0) return `\u2212${formatted}`;
   if (opts?.showSign && cents > 0) return `+${formatted}`;
   return formatted;
 }
 
+export function formatCurrencyParts(
+  cents: number,
+  opts?: { showSign?: boolean }
+): { sign: string; whole: string; cents: string } {
+  const absCents = Math.abs(Math.round(cents));
+  const wholeDollars = Math.floor(absCents / 100);
+  const remCents = String(absCents % 100).padStart(2, '0');
+  const whole = `$${new Intl.NumberFormat('en-US').format(wholeDollars)}`;
+  const sign = cents < 0 ? '\u2212' : opts?.showSign && cents > 0 ? '+' : '';
+  return { sign, whole, cents: `.${remCents}` };
+}
+
+export function formatCompactCurrency(cents: number): string {
+  const sign = cents < 0 ? '\u2212' : '';
+  const abs = Math.abs(cents) / 100;
+  if (abs >= 1_000_000) {
+    const val = (abs / 1_000_000).toFixed(abs >= 10_000_000 ? 0 : 1).replace(/\.0$/, '');
+    return `${sign}$${val}M`;
+  }
+  if (abs >= 1_000) {
+    const val = (abs / 1_000).toFixed(abs >= 100_000 ? 0 : 1).replace(/\.0$/, '');
+    return `${sign}$${val}k`;
+  }
+  return `${sign}$${Math.round(abs)}`;
+}
+
 export function parseCurrencyToCents(input: string): number {
-  const cleaned = input.replace(/[^0-9.-]/g, '').trim();
+  const normalized = input.replace(/[\u2212\u2013\u2014]/g, '-');
+  const cleaned = normalized.replace(/[^0-9.-]/g, '').trim();
   if (!cleaned || cleaned === '-' || cleaned === '.') return 0;
   const num = Number.parseFloat(cleaned);
   if (Number.isNaN(num)) return 0;
@@ -25,7 +52,10 @@ export function parseCurrencyToCents(input: string): number {
  * (e.g. "200+45.50", "1200/2", "50*4", "(100+25)*2"). Falls back to parseCurrencyToCents.
  */
 export function evaluateCurrencyExpression(input: string): number {
-  const raw = input.replace(/[$,\s]/g, '').replace(/^=/, '');
+  const raw = input
+    .replace(/[\u2212\u2013\u2014]/g, '-')
+    .replace(/[$,\s]/g, '')
+    .replace(/^=/, '');
   if (!raw) return 0;
   if (!/^[0-9.+\-*/()]+$/.test(raw)) {
     return parseCurrencyToCents(input);

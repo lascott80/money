@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { db } from '../db.js';
 import { requireAuth, type AppEnv, type AuthUser } from '../auth.js';
+import { normalizeLogoDomain } from './logos.js';
 
 export const accountRoutes = new Hono<AppEnv>();
 accountRoutes.use('*', requireAuth);
@@ -22,9 +23,51 @@ accountRoutes.get('/accounts', (c) => {
       GROUP BY a.id
       ORDER BY a.closed ASC, a.on_budget DESC, a.sort_order ASC, a.id ASC`
     )
-    .all();
+    .all() as Array<Record<string, unknown> & { id: number; balance: number }>;
 
-  return c.json({ accounts: rows });
+  // Build 12-point (weekly over 90 days) balance trend sparkline per account
+  const checkpoints: string[] = [];
+  const now = new Date();
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(now.getTime() - i * 7 * 86400_000);
+    checkpoints.push(d.toISOString().slice(0, 10));
+  }
+  const firstCp = checkpoints[0];
+
+  const recentDeltas = db
+    .prepare(
+      `SELECT account_id, date, SUM(amount) AS delta
+       FROM transactions
+       WHERE date > ?
+       GROUP BY account_id, date
+       ORDER BY date ASC`
+    )
+    .all(firstCp) as Array<{ account_id: number; date: string; delta: number }>;
+
+  const deltasByAcc = new Map<number, Array<{ date: string; delta: number }>>();
+  for (const r of recentDeltas) {
+    const arr = deltasByAcc.get(r.account_id) || [];
+    arr.push({ date: r.date, delta: r.delta });
+    deltasByAcc.set(r.account_id, arr);
+  }
+
+  const enriched = rows.map((acc) => {
+    const deltas = deltasByAcc.get(acc.id) || [];
+    const totalAfterFirst = deltas.reduce((s, d) => s + d.delta, 0);
+    let running = acc.balance - totalAfterFirst;
+    let dIdx = 0;
+    const sparkline: number[] = [];
+    for (const cp of checkpoints) {
+      while (dIdx < deltas.length && deltas[dIdx].date <= cp) {
+        running += deltas[dIdx].delta;
+        dIdx++;
+      }
+      sparkline.push(running);
+    }
+    return { ...acc, sparkline };
+  });
+
+  return c.json({ accounts: enriched });
 });
 
 accountRoutes.post('/accounts', async (c) => {
@@ -36,6 +79,7 @@ accountRoutes.post('/accounts', async (c) => {
     starting_balance?: number;
     starting_date?: string;
     notes?: string;
+    logo_domain?: string;
   }>();
 
   const name = body.name?.trim();
@@ -48,6 +92,7 @@ accountRoutes.post('/accounts', async (c) => {
   const startingBalance = Number.isInteger(body.starting_balance) ? body.starting_balance! : 0;
   const startingDate = body.starting_date || new Date().toISOString().slice(0, 10);
   const notes = body.notes?.trim() || '';
+  const logoDomain = normalizeLogoDomain(body.logo_domain);
 
   const maxSort = db.prepare('SELECT COALESCE(MAX(sort_order), -1) as max_sort FROM accounts').get() as {
     max_sort: number;
@@ -55,8 +100,8 @@ accountRoutes.post('/accounts', async (c) => {
 
   const createdId = db.transaction(() => {
     const res = db
-      .prepare('INSERT INTO accounts (name, type, on_budget, sort_order, notes) VALUES (?, ?, ?, ?, ?)')
-      .run(name, type, onBudget, maxSort.max_sort + 1, notes);
+      .prepare('INSERT INTO accounts (name, type, on_budget, sort_order, notes, logo_domain) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(name, type, onBudget, maxSort.max_sort + 1, notes, logoDomain);
     const id = Number(res.lastInsertRowid);
 
     if (startingBalance !== 0) {
@@ -99,6 +144,7 @@ accountRoutes.patch('/accounts/:id', async (c) => {
     closed?: boolean;
     sort_order?: number;
     notes?: string;
+    logo_domain?: string;
   }>();
 
   if (body.name !== undefined && body.name.trim()) {
@@ -118,6 +164,9 @@ accountRoutes.patch('/accounts/:id', async (c) => {
   }
   if (body.notes !== undefined) {
     db.prepare('UPDATE accounts SET notes = ? WHERE id = ?').run(body.notes, id);
+  }
+  if (body.logo_domain !== undefined) {
+    db.prepare('UPDATE accounts SET logo_domain = ? WHERE id = ?').run(normalizeLogoDomain(body.logo_domain), id);
   }
 
   const updated = db

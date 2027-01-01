@@ -1,7 +1,10 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Hono } from 'hono';
-import { db } from '../db.js';
+import { ATTACHMENTS_DIR, db } from '../db.js';
 import { requireAuth, type AppEnv, type AuthUser } from '../auth.js';
-import { ensurePayeeExists } from './payees.js';
+import { ensurePayeeExists, getActivePayeeRules, matchPayeeRule } from './payees.js';
 
 export const transactionRoutes = new Hono<AppEnv>();
 transactionRoutes.use('*', requireAuth);
@@ -39,6 +42,8 @@ interface TxRow {
   updated_at: string;
   account_name?: string;
   account_on_budget?: number;
+  account_logo_domain?: string;
+  payee_logo_domain?: string | null;
   category_name?: string | null;
   group_name?: string | null;
   transfer_account_name?: string | null;
@@ -47,9 +52,35 @@ interface TxRow {
 }
 
 function attachSplits(rows: TxRow[]) {
+  if (rows.length === 0) return [];
+  const allIds = rows.map((r) => r.id);
+  const allPlaceholders = allIds.map(() => '?').join(',');
+  const attachmentRows = db
+    .prepare(
+      `SELECT id, transaction_id, original_name, mime_type, size_bytes, created_at
+       FROM transaction_attachments
+       WHERE transaction_id IN (${allPlaceholders})
+       ORDER BY id ASC`
+    )
+    .all(...allIds) as Array<{
+    id: number;
+    transaction_id: number;
+    original_name: string;
+    mime_type: string;
+    size_bytes: number;
+    created_at: string;
+  }>;
+
+  const attByTx = new Map<number, typeof attachmentRows>();
+  for (const att of attachmentRows) {
+    const arr = attByTx.get(att.transaction_id) || [];
+    arr.push(att);
+    attByTx.set(att.transaction_id, arr);
+  }
+
   const splitIds = rows.filter((r) => r.is_split === 1).map((r) => r.id);
   if (splitIds.length === 0) {
-    return rows.map((r) => ({ ...r, splits: [] }));
+    return rows.map((r) => ({ ...r, splits: [], attachments: attByTx.get(r.id) || [] }));
   }
 
   const placeholders = splitIds.map(() => '?').join(',');
@@ -83,6 +114,7 @@ function attachSplits(rows: TxRow[]) {
   return rows.map((r) => ({
     ...r,
     splits: byTx.get(r.id) || [],
+    attachments: attByTx.get(r.id) || [],
   }));
 }
 
@@ -90,6 +122,7 @@ function attachSplits(rows: TxRow[]) {
 
 transactionRoutes.get('/transactions', (c) => {
   const accountId = c.req.query('account_id');
+  const onBudget = c.req.query('on_budget') === '1';
   const categoryId = c.req.query('category_id');
   const month = c.req.query('month');
   const status = c.req.query('status');
@@ -104,6 +137,7 @@ transactionRoutes.get('/transactions', (c) => {
   const conditions: string[] = [];
   const params: unknown[] = [];
 
+  if (onBudget) conditions.push('a.on_budget = 1');
   if (accountId) {
     conditions.push('t.account_id = ?');
     params.push(Number(accountId));
@@ -153,12 +187,15 @@ transactionRoutes.get('/transactions', (c) => {
         t.*,
         a.name AS account_name,
         a.on_budget AS account_on_budget,
+        a.logo_domain AS account_logo_domain,
+        p.logo_domain AS payee_logo_domain,
         c.name AS category_name,
         g.name AS group_name,
         ta.name AS transfer_account_name,
         u.display_name AS created_by_name
       FROM transactions t
       JOIN accounts a ON a.id = t.account_id
+      LEFT JOIN payees p ON p.name = t.payee COLLATE NOCASE
       LEFT JOIN categories c ON c.id = t.category_id
       LEFT JOIN category_groups g ON g.id = c.group_id
       LEFT JOIN accounts ta ON ta.id = t.transfer_account_id
@@ -597,6 +634,7 @@ transactionRoutes.post('/transactions/import-preview', async (c) => {
     }
   }
 
+  const activeRules = getActivePayeeRules();
   const remainingDupBudget = new Map(existingCounts);
   const preview = body.items.map((item) => {
     const key = `${item.date}|${item.amount}`;
@@ -607,12 +645,31 @@ transactionRoutes.post('/transactions/import-preview', async (c) => {
       remainingDupBudget.set(key, dupCount - 1);
     }
 
-    const match = payeeMap.get(item.payee.trim().toLowerCase());
+    const matchedRule = matchPayeeRule(item.payee, item.memo, activeRules);
+    const cleanedPayee = matchedRule ? matchedRule.rename_to : item.payee.trim();
+    const payeeMatch = payeeMap.get(cleanedPayee.toLowerCase());
+
+    const suggestedCategoryId =
+      matchedRule && (matchedRule.category_id !== null || matchedRule.is_income === 1)
+        ? matchedRule.category_id
+        : payeeMatch
+          ? payeeMatch.category_id
+          : null;
+    const suggestedIsIncome =
+      matchedRule && (matchedRule.category_id !== null || matchedRule.is_income === 1)
+        ? matchedRule.is_income === 1
+        : payeeMatch
+          ? payeeMatch.is_income === 1
+          : item.amount > 0;
+
     return {
       ...item,
+      payee: cleanedPayee,
+      original_payee: item.payee,
+      matched_rule_id: matchedRule ? matchedRule.id : null,
       is_duplicate,
-      suggested_category_id: match ? match.category_id : null,
-      suggested_is_income: match ? match.is_income === 1 : item.amount > 0,
+      suggested_category_id: suggestedCategoryId,
+      suggested_is_income: suggestedIsIncome,
     };
   });
 
@@ -689,5 +746,111 @@ transactionRoutes.delete('/transactions/:id', (c) => {
     db.prepare('DELETE FROM transactions WHERE id = ?').run(id);
   })();
 
+  return c.json({ ok: true });
+});
+
+// Receipt & Document Attachments
+const ALLOWED_ATTACHMENT_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+  'application/pdf',
+]);
+const MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024; // 12 MB
+
+transactionRoutes.post('/transactions/:id/attachments', async (c) => {
+  const user = c.get('user') as AuthUser;
+  const txId = Number(c.req.param('id'));
+  const tx = db.prepare('SELECT id FROM transactions WHERE id = ?').get(txId);
+  if (!tx) return c.json({ error: 'Transaction not found' }, 404);
+
+  const form = await c.req.parseBody();
+  const rawFile = form['file'];
+  if (!(rawFile instanceof File)) {
+    return c.json({ error: 'File upload is required' }, 400);
+  }
+  if (rawFile.size <= 0 || rawFile.size > MAX_ATTACHMENT_BYTES) {
+    return c.json({ error: 'Attachment must be under 12 MB' }, 400);
+  }
+
+  const mime = rawFile.type || 'application/octet-stream';
+  const ext = path.extname(rawFile.name || '').toLowerCase() || '.bin';
+  const allowedExt = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic', '.heif', '.pdf']);
+  if (!ALLOWED_ATTACHMENT_MIMES.has(mime) && !allowedExt.has(ext)) {
+    return c.json({ error: 'Supported formats: JPG, PNG, WebP, HEIC, or PDF' }, 400);
+  }
+
+  const storedName = `${txId}-${crypto.randomUUID()}${allowedExt.has(ext) ? ext : '.bin'}`;
+  const fullPath = path.join(ATTACHMENTS_DIR, storedName);
+  const buf = Buffer.from(await rawFile.arrayBuffer());
+  fs.writeFileSync(fullPath, buf);
+
+  const origName = (rawFile.name || 'receipt').slice(0, 180);
+  const res = db
+    .prepare(
+      `INSERT INTO transaction_attachments
+        (transaction_id, filename, original_name, mime_type, size_bytes, uploaded_by)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+    .run(txId, storedName, origName, mime, buf.byteLength, user.id);
+
+  const attachment = db
+    .prepare(
+      `SELECT id, transaction_id, original_name, mime_type, size_bytes, created_at
+       FROM transaction_attachments WHERE id = ?`
+    )
+    .get(res.lastInsertRowid);
+
+  return c.json({ attachment }, 201);
+});
+
+transactionRoutes.get('/attachments/:id', (c) => {
+  const id = Number(c.req.param('id'));
+  const row = db
+    .prepare('SELECT * FROM transaction_attachments WHERE id = ?')
+    .get(id) as
+    | {
+        id: number;
+        filename: string;
+        original_name: string;
+        mime_type: string;
+      }
+    | undefined;
+  if (!row) return c.json({ error: 'Attachment not found' }, 404);
+
+  const safeFile = path.basename(row.filename);
+  const fullPath = path.join(ATTACHMENTS_DIR, safeFile);
+  if (!fs.existsSync(fullPath)) {
+    return c.json({ error: 'Attachment file missing' }, 404);
+  }
+
+  const data = fs.readFileSync(fullPath);
+  return new Response(data, {
+    headers: {
+      'Content-Type': row.mime_type || 'application/octet-stream',
+      'Content-Disposition': `inline; filename="${row.original_name.replace(/"/g, '')}"`,
+      'Cache-Control': 'private, max-age=86400',
+    },
+  });
+});
+
+transactionRoutes.delete('/attachments/:id', (c) => {
+  const id = Number(c.req.param('id'));
+  const row = db
+    .prepare('SELECT id, filename FROM transaction_attachments WHERE id = ?')
+    .get(id) as { id: number; filename: string } | undefined;
+  if (!row) return c.json({ error: 'Attachment not found' }, 404);
+
+  db.prepare('DELETE FROM transaction_attachments WHERE id = ?').run(id);
+  const safeFile = path.basename(row.filename);
+  const fullPath = path.join(ATTACHMENTS_DIR, safeFile);
+  try {
+    if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+  } catch {
+    // ignore fs cleanup failure
+  }
   return c.json({ ok: true });
 });

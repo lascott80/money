@@ -1,22 +1,43 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDownLeft,
   ArrowLeftRight,
+  Calendar,
   CalendarClock,
   Check,
+  ChevronLeft,
+  ChevronRight,
+  List,
   Pencil,
   Plus,
   Search,
   SkipForward,
   Trash2,
+  TrendingUp,
   X,
   Zap,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { formatCurrency, formatDateShort } from '../lib/format';
-import { formatFrequency, monthlyEquivalentCents } from '../lib/schedule';
+import {
+  formatCurrency,
+  formatDateShort,
+  formatMonthLabel,
+  getCurrentMonth,
+  getMonthRange,
+  getTodayISO,
+  shiftMonth,
+} from '../lib/format';
+import {
+  addDaysISO,
+  expandOccurrencesInRange,
+  formatFrequency,
+  monthlyEquivalentCents,
+} from '../lib/schedule';
 import type { Account, ScheduledTransaction } from '../lib/types';
 import { useUndo } from '../context/UndoContext';
+import { PayeeLogo } from '../components/BrandLogo';
+import { EmptyState, HeroAmount } from '../components/VisualPrimitives';
 
 interface ScheduledPageProps {
   scheduled: ScheduledTransaction[];
@@ -37,8 +58,15 @@ export function ScheduledPage({
   const [search, setSearch] = useState('');
   const [accountFilter, setAccountFilter] = useState('');
   const [filterTab, setFilterTab] = useState<'all' | 'due' | 'paychecks' | 'bills' | 'transfers'>('all');
+  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
+  const [calMonth, setCalMonth] = useState(getCurrentMonth);
+  const [selectedCalDate, setSelectedCalDate] = useState<string | null>(getTodayISO);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [approvingAll, setApprovingAll] = useState(false);
+
+  // Touch swipe-right-to-approve state for Scheduled list rows
+  const [swipeState, setSwipeState] = useState<{ id: number; offsetX: number } | null>(null);
+  const touchStartRef = useRef<{ id: number; x: number; y: number } | null>(null);
 
   const isPaycheck = (s: ScheduledTransaction) =>
     !s.transfer_account_id && (s.is_income === 1 || s.amount > 0);
@@ -159,34 +187,66 @@ export function ScheduledPage({
   };
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-[#F7F8FA] dark:bg-[#111520]">
+    <div className="money-page-surface flex flex-col h-full min-h-0 bg-money-canvas">
       {/* Header */}
-      <header className="shrink-0 bg-white dark:bg-[#0F1219] border-b border-slate-200 dark:border-slate-800 px-4 md:px-6 py-3.5">
+      <header className="money-page-header shrink-0 bg-money-paper border-b border-money-line px-4 sm:px-5 md:px-6 py-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-lg md:text-xl font-bold tracking-tight">Scheduled Transactions</h1>
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-500">
+              <h1 className="money-page-title text-lg md:text-xl font-extrabold tracking-tight text-money-ink">Scheduled Transactions</h1>
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-money-inset border border-money-line text-money-muted tabular-nums">
                 {scheduled.length}
               </span>
               {counts.due > 0 && (
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/20 dark:text-amber-300">
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-money-caution-soft text-money-caution-ink">
                   {counts.due} due
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-money-muted mt-0.5">
               Manage recurring bills, paychecks, and upcoming transfers
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* List vs Calendar & Runway Toggle */}
+            <div
+              role="group"
+              aria-label="Scheduled view mode"
+              className="inline-flex items-center p-0.5 rounded-xl bg-money-inset border border-money-line"
+            >
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                className={`h-8 px-2.5 rounded-[9px] text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                  viewMode === 'list'
+                    ? 'bg-money-elevated text-money-ink shadow-2xs'
+                    : 'text-money-muted hover:text-money-ink'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+                <span>List</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('calendar')}
+                className={`h-8 px-2.5 rounded-[9px] text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                  viewMode === 'calendar'
+                    ? 'bg-money-elevated text-money-ink shadow-2xs'
+                    : 'text-money-muted hover:text-money-ink'
+                }`}
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                <span>Calendar &amp; Runway</span>
+              </button>
+            </div>
+
             {counts.due > 0 && (
               <button
                 type="button"
                 disabled={approvingAll}
                 onClick={handleApproveAllDue}
-                className="px-3 py-2 rounded-lg bg-[#1EA85C] hover:bg-[#178F4D] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-60"
+                className="h-9 px-3 rounded-xl bg-money-positive hover:bg-money-positive-hover text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-60"
               >
                 <Check className="w-3.5 h-3.5" />
                 <span>{approvingAll ? 'Entering...' : `Approve Due (${counts.due})`}</span>
@@ -195,7 +255,7 @@ export function ScheduledPage({
             <button
               type="button"
               onClick={() => onAddScheduled()}
-              className="px-3.5 py-2 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+              className="h-9 px-3.5 rounded-xl bg-money-primary hover:bg-money-primary-hover text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               New Scheduled
@@ -203,48 +263,48 @@ export function ScheduledPage({
           </div>
         </div>
 
-        {/* Monthly Recurring Cash Flow KPI Strip */}
+        {/* Monthly Recurring Cash Flow KPI Strip: Hero Net + 2-up on iPhone (< sm), 3-up on sm+ */}
         {scheduled.length > 0 && (
-          <div className="grid grid-cols-3 gap-2.5 sm:gap-3 mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80">
-            <div className="px-3 py-2 rounded-xl bg-[#F7F8FA] dark:bg-[#161B26] border border-slate-200/80 dark:border-slate-800">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3 mt-3 pt-3 border-t border-money-divider">
+            <div className="px-3 py-2 rounded-xl bg-money-inset border border-money-line">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-money-muted">
                 Monthly Paychecks
               </div>
               <div
                 className={`text-sm sm:text-base font-extrabold tabular-nums mt-0.5 ${
                   monthlyIncome > 0
-                    ? 'text-[#116A36] dark:text-emerald-400'
-                    : 'text-slate-400 dark:text-slate-500'
+                    ? 'text-money-positive-ink'
+                    : 'text-money-muted'
                 }`}
               >
                 {monthlyIncome > 0 ? `+${formatCurrency(monthlyIncome)}` : formatCurrency(0)}
               </div>
             </div>
-            <div className="px-3 py-2 rounded-xl bg-[#F7F8FA] dark:bg-[#161B26] border border-slate-200/80 dark:border-slate-800">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <div className="px-3 py-2 rounded-xl bg-money-inset border border-money-line">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-money-muted">
                 Monthly Bills
               </div>
               <div
                 className={`text-sm sm:text-base font-extrabold tabular-nums mt-0.5 ${
                   monthlyBills > 0
-                    ? 'text-slate-900 dark:text-white'
-                    : 'text-slate-400 dark:text-slate-500'
+                    ? 'text-money-ink'
+                    : 'text-money-muted'
                 }`}
               >
                 {monthlyBills > 0 ? `−${formatCurrency(monthlyBills)}` : formatCurrency(0)}
               </div>
             </div>
-            <div className="px-3 py-2 rounded-xl bg-[#F7F8FA] dark:bg-[#161B26] border border-slate-200/80 dark:border-slate-800">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <div className="col-span-2 sm:col-span-1 px-3 py-2 rounded-xl bg-money-inset border border-money-line flex sm:block items-center justify-between">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-money-muted">
                 Recurring Net / Mo
               </div>
               <div
-                className={`text-sm sm:text-base font-extrabold tabular-nums mt-0.5 ${
+                className={`text-sm sm:text-base font-extrabold tabular-nums sm:mt-0.5 ${
                   monthlyNet > 0
-                    ? 'text-[#116A36] dark:text-emerald-400'
+                    ? 'text-money-positive-ink'
                     : monthlyNet < 0
-                      ? 'text-[#B91C1C] dark:text-red-400'
-                      : 'text-slate-400 dark:text-slate-500'
+                      ? 'text-money-danger-ink'
+                      : 'text-money-muted'
                 }`}
               >
                 {monthlyNet > 0
@@ -259,8 +319,8 @@ export function ScheduledPage({
       </header>
 
       {/* Filter Tabs & Search Toolbar */}
-      <div className="shrink-0 px-4 md:px-6 pt-3 pb-1 flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/75 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/70 overflow-x-auto max-w-full">
+      <div className="shrink-0 px-3 sm:px-5 md:px-6 pt-2.5 pb-1 flex flex-wrap items-center justify-between gap-2">
+        <div className="no-scrollbar inline-flex items-center p-0.5 rounded-xl bg-money-inset border border-money-line overflow-x-auto max-w-full">
           {(
             [
               { id: 'all', label: 'All', count: scheduled.length },
@@ -276,12 +336,12 @@ export function ScheduledPage({
                 key={t.id}
                 type="button"
                 onClick={() => setFilterTab(t.id)}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap transition flex items-center gap-1 cursor-pointer ${
+                className={`px-2.5 py-1 rounded-[9px] text-[11px] font-semibold whitespace-nowrap transition flex items-center gap-1 cursor-pointer ${
                   active
                     ? t.id === 'due'
-                      ? 'bg-amber-500 text-white shadow-2xs'
-                      : 'bg-white dark:bg-[#0F1219] text-[#1E2952] dark:text-white shadow-2xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      ? 'bg-money-caution text-white shadow-2xs'
+                      : 'bg-money-elevated text-money-ink shadow-2xs'
+                    : 'text-money-muted hover:text-money-ink'
                 }`}
               >
                 <span>{t.label}</span>
@@ -291,10 +351,10 @@ export function ScheduledPage({
                       active
                         ? t.id === 'due'
                           ? 'bg-white/25 text-white'
-                          : 'bg-[#EEF2FF] text-[#3B5EDA] dark:bg-indigo-500/25 dark:text-[#8CA4FF]'
+                          : 'bg-money-accent-soft text-money-accent'
                         : t.id === 'due'
-                          ? 'bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/20 dark:text-amber-300'
-                          : 'bg-white/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                          ? 'bg-money-caution-soft text-money-caution-ink'
+                          : 'bg-money-paper text-money-muted'
                     }`}
                   >
                     {t.count}
@@ -310,7 +370,7 @@ export function ScheduledPage({
             <select
               value={accountFilter}
               onChange={(e) => setAccountFilter(e.target.value)}
-              className="hidden sm:block px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-[#3B5EDA]"
+              className="hidden sm:block px-2.5 py-1.5 rounded-xl bg-money-paper border border-money-line text-xs outline-none focus:border-money-focus"
             >
               <option value="">All Accounts</option>
               {accounts
@@ -323,18 +383,18 @@ export function ScheduledPage({
             </select>
           )}
           <div className="relative flex-1 sm:w-52">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-money-muted absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               placeholder="Filter scheduled..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-[#3B5EDA]"
+              className="w-full pl-8 pr-7 py-1.5 rounded-xl bg-money-paper border border-money-line text-xs outline-none focus:border-money-focus"
             />
             {search && (
               <button
                 onClick={() => setSearch('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-money-muted hover:text-money-ink cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -343,40 +403,365 @@ export function ScheduledPage({
         </div>
       </div>
 
-      {/* Framed Scheduled List */}
-      <div className="flex-1 overflow-y-auto sm:px-4 md:px-6 py-2 sm:py-3">
-        <div className="bg-white dark:bg-[#0F1219] sm:rounded-xl border-y sm:border border-slate-200/90 dark:border-slate-800 sm:shadow-2xs overflow-hidden">
-          {filtered.length === 0 ? (
-            <div className="py-16 px-4 text-center space-y-3 text-slate-400">
-              <CalendarClock className="w-9 h-9 mx-auto opacity-35" />
-              <div className="text-sm font-medium text-slate-500 dark:text-slate-400">
-                {search || filterTab !== 'all' || accountFilter
-                  ? 'No scheduled transactions match your filters.'
-                  : 'No scheduled bills or paychecks yet.'}
-              </div>
-              {scheduled.length === 0 && (
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => onAddScheduled('paycheck')}
-                    className="px-3.5 py-2 rounded-lg bg-[#D7F5E3] dark:bg-emerald-500/20 text-[#116A36] dark:text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 hover:brightness-95 transition cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add Paycheck
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onAddScheduled('bill')}
-                    className="px-3.5 py-2 rounded-lg bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF] text-xs font-bold inline-flex items-center gap-1.5 hover:brightness-95 transition cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add Bill
-                  </button>
+      {/* Framed Scheduled List or Calendar & 30-Day Cash-Flow Runway */}
+      <div className="flex-1 overflow-y-auto px-3 sm:px-4 md:px-6 py-2.5 sm:py-3">
+        {viewMode === 'calendar' ? (
+          (() => {
+            const todayISO = getTodayISO();
+            const in30dISO = addDaysISO(30);
+
+            const openAccs = accounts.filter((a) => a.closed === 0);
+            const targetAccs = accountFilter
+              ? openAccs.filter((a) => a.id === Number(accountFilter))
+              : openAccs.filter((a) => a.type === 'checking' || a.type === 'savings' || a.type === 'cash');
+            const targetAccIds = new Set(targetAccs.map((a) => a.id));
+            const startCash = targetAccs.reduce((sum, a) => sum + a.balance, 0);
+
+            const runwayOccs = expandOccurrencesInRange(filtered, '1970-01-01', in30dISO);
+            const dailyPoints: Array<{ date: string; balance: number; delta: number }> = [];
+            let running = startCash;
+            for (let d = 0; d <= 30; d++) {
+              const dt = addDaysISO(d);
+              let dayDelta = 0;
+              for (const occ of runwayOccs) {
+                const matchDay = d === 0 ? occ.date <= todayISO : occ.date === dt;
+                if (!matchDay) continue;
+                const it = occ.item;
+                if (targetAccIds.has(it.account_id)) {
+                  dayDelta += it.amount;
+                }
+                if (it.transfer_account_id && targetAccIds.has(it.transfer_account_id)) {
+                  dayDelta -= it.amount;
+                }
+              }
+              running += dayDelta;
+              dailyPoints.push({ date: dt, balance: running, delta: dayDelta });
+            }
+
+            const endCash = dailyPoints[dailyPoints.length - 1]?.balance ?? startCash;
+            const lowestPoint = dailyPoints.reduce(
+              (min, p) => (p.balance < min.balance ? p : min),
+              dailyPoints[0] ?? { date: todayISO, balance: startCash, delta: 0 }
+            );
+            const maxBal = Math.max(...dailyPoints.map((p) => p.balance), 100);
+            const minBal = Math.min(...dailyPoints.map((p) => p.balance), 0);
+            const span = Math.max(100, maxBal - minBal);
+            const svgW = 600;
+            const svgH = 120;
+            const coords = dailyPoints.map((p, idx) => {
+              const x = (idx / Math.max(1, dailyPoints.length - 1)) * svgW;
+              const y = svgH - 12 - ((p.balance - minBal) / span) * (svgH - 24);
+              return { x, y, ...p };
+            });
+            const linePath = coords
+              .map((c, idx) => `${idx === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`)
+              .join(' ');
+            const areaPath = `${linePath} L${svgW},${svgH} L0,${svgH} Z`;
+            const lowRisk = lowestPoint.balance < 0;
+
+            const { start: mStart, end: mEnd } = getMonthRange(calMonth);
+            const monthOccs = expandOccurrencesInRange(filtered, mStart, mEnd);
+            const occsByDate = new Map<string, ScheduledTransaction[]>();
+            for (const o of monthOccs) {
+              const arr = occsByDate.get(o.date) || [];
+              arr.push(o.item);
+              occsByDate.set(o.date, arr);
+            }
+
+            const [cy, cm] = calMonth.split('-').map(Number);
+            const firstWeekday = new Date(cy, cm - 1, 1).getDay();
+            const daysInMonth = new Date(cy, cm, 0).getDate();
+            const cells: Array<string | null> = [];
+            for (let i = 0; i < firstWeekday; i++) cells.push(null);
+            for (let d = 1; d <= daysInMonth; d++) {
+              cells.push(`${calMonth}-${String(d).padStart(2, '0')}`);
+            }
+
+            const activeDayItems = selectedCalDate ? occsByDate.get(selectedCalDate) || [] : [];
+
+            return (
+              <div className="space-y-4 pb-4">
+                {/* 30-Day Cash-Flow Runway Card */}
+                <section className="money-card rounded-2xl bg-money-paper border border-money-line p-4 sm:p-5 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-money-muted">
+                        <TrendingUp className="w-3.5 h-3.5 text-money-accent" />
+                        30-Day Cash-Flow Runway ({accountFilter ? targetAccs[0]?.name : 'Liquid Cash'})
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-baseline gap-3">
+                        <span className="text-xl sm:text-2xl font-extrabold tabular-nums text-money-ink">
+                          <HeroAmount cents={endCash} />
+                        </span>
+                        <span className="text-xs text-money-muted tabular-nums">
+                          projected in 30d (from {formatCurrency(startCash)} today)
+                        </span>
+                      </div>
+                    </div>
+
+                    <div
+                      className={`px-3 py-1.5 rounded-xl border text-xs tabular-nums ${
+                        lowRisk
+                          ? 'bg-money-danger-soft border-money-danger/30 text-money-danger-ink font-bold'
+                          : 'bg-money-inset border-money-line text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <div className="text-[10px] font-bold uppercase tracking-wider opacity-80 flex items-center gap-1">
+                        {lowRisk && <AlertTriangle className="w-3 h-3" />}
+                        30d Low Point
+                      </div>
+                      <div className="font-bold">
+                        {formatCurrency(lowestPoint.balance)} on {formatDateShort(lowestPoint.date)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="h-28 w-full">
+                    <svg
+                      viewBox={`0 0 ${svgW} ${svgH}`}
+                      preserveAspectRatio="none"
+                      className="w-full h-full overflow-visible"
+                    >
+                      <defs>
+                        <linearGradient id="runwayFill" x1="0" y1="0" x2="0" y2="1">
+                          <stop
+                            offset="0%"
+                            stopColor={lowRisk ? '#e11d48' : '#2a59a2'}
+                            stopOpacity="0.24"
+                          />
+                          <stop
+                            offset="100%"
+                            stopColor={lowRisk ? '#e11d48' : '#2a59a2'}
+                            stopOpacity="0.02"
+                          />
+                        </linearGradient>
+                      </defs>
+                      <path d={areaPath} fill="url(#runwayFill)" />
+                      <path
+                        d={linePath}
+                        fill="none"
+                        stroke={lowRisk ? 'var(--money-danger)' : 'var(--money-primary)'}
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </div>
+                </section>
+
+                {/* Monthly Bill & Payday Calendar Grid */}
+                <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.6fr)_minmax(280px,1fr)] gap-4 items-start">
+                  <section className="money-card rounded-2xl bg-money-paper border border-money-line overflow-hidden">
+                    <div className="px-4 py-3 bg-money-inset border-b border-money-line flex items-center justify-between">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setCalMonth((m) => shiftMonth(m, -1))}
+                          className="grid size-8 place-items-center rounded-lg border border-money-line bg-money-paper hover:bg-money-field cursor-pointer"
+                          aria-label="Previous month"
+                        >
+                          <ChevronLeft className="w-4 h-4 text-money-accent" />
+                        </button>
+                        <span className="min-w-[140px] text-center text-sm font-extrabold">
+                          {formatMonthLabel(calMonth)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setCalMonth((m) => shiftMonth(m, 1))}
+                          className="grid size-8 place-items-center rounded-lg border border-money-line bg-money-paper hover:bg-money-field cursor-pointer"
+                          aria-label="Next month"
+                        >
+                          <ChevronRight className="w-4 h-4 text-money-accent" />
+                        </button>
+                      </div>
+                      {calMonth !== getCurrentMonth() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCalMonth(getCurrentMonth());
+                            setSelectedCalDate(todayISO);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-money-accent-soft text-money-accent text-xs font-bold cursor-pointer"
+                        >
+                          Today
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-7 border-b border-money-divider text-[10px] font-bold uppercase tracking-wider text-money-muted text-center py-2">
+                      {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((w) => (
+                        <span key={w}>{w}</span>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-7 divide-x divide-y divide-money-divider dark:divide-slate-800">
+                      {cells.map((dt, idx) => {
+                        if (!dt) {
+                          return <div key={`pad-${idx}`} className="min-h-18 sm:min-h-22 bg-money-field/40" />;
+                        }
+                        const dayNum = Number(dt.slice(8, 10));
+                        const dayItems = occsByDate.get(dt) || [];
+                        const isToday = dt === todayISO;
+                        const isSelected = dt === selectedCalDate;
+                        return (
+                          <button
+                            key={dt}
+                            type="button"
+                            onClick={() => setSelectedCalDate(dt)}
+                            className={`min-h-18 sm:min-h-22 p-1.5 text-left flex flex-col justify-between transition cursor-pointer ${
+                              isSelected
+                                ? 'bg-money-accent-soft/75 ring-2 ring-inset ring-money-focus'
+                                : 'hover:bg-money-field'
+                            }`}
+                          >
+                            <span
+                              className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold tabular-nums ${
+                                isToday
+                                  ? 'bg-money-primary text-white'
+                                  : 'text-slate-700 dark:text-slate-200'
+                              }`}
+                            >
+                              {dayNum}
+                            </span>
+
+                            <div className="w-full space-y-0.5 mt-1 overflow-hidden">
+                              {dayItems.slice(0, 2).map((it, i) => {
+                                const inc = isPaycheck(it);
+                                return (
+                                  <div
+                                    key={`${it.id}-${i}`}
+                                    className={`px-1 py-0.5 rounded text-[10px] font-bold truncate tabular-nums ${
+                                      inc
+                                        ? 'bg-money-positive-soft text-money-positive-ink'
+                                        : 'bg-money-inset text-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                                    }`}
+                                  >
+                                    <span className="hidden sm:inline">
+                                      {it.payee || (inc ? 'Paycheck' : 'Bill')}{' '}
+                                    </span>
+                                    {inc ? '+' : '−'}
+                                    {formatCurrency(Math.abs(it.amount))}
+                                  </div>
+                                );
+                              })}
+                              {dayItems.length > 2 && (
+                                <div className="text-[10px] font-bold text-money-accent pl-1">
+                                  +{dayItems.length - 2} more
+                                </div>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  {/* Selected Day Inspector */}
+                  <section className="money-card rounded-2xl bg-money-paper border border-money-line overflow-hidden">
+                    <div className="px-4 py-3 bg-money-inset border-b border-money-line flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-money-muted">
+                        {selectedCalDate ? formatDateShort(selectedCalDate) : 'Select a Day'}
+                      </span>
+                      <span className="text-xs font-semibold text-money-muted">
+                        {activeDayItems.length} scheduled
+                      </span>
+                    </div>
+                    {activeDayItems.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-money-muted">
+                        No bills or paychecks scheduled for this date.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-money-divider dark:divide-slate-800">
+                        {activeDayItems.map((it, idx) => (
+                          <div
+                            key={`${it.id}-${idx}`}
+                            onClick={() => onEditScheduled(it)}
+                            className="px-4 py-3 flex items-center justify-between gap-2.5 hover:bg-money-field cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <PayeeLogo
+                                name={it.payee || 'Scheduled'}
+                                logoDomain={it.payee_logo_domain}
+                                isTransfer={Boolean(it.transfer_account_id)}
+                                size="sm"
+                              />
+                              <div className="min-w-0">
+                                <div className="text-sm font-semibold truncate">
+                                  {it.payee || 'Scheduled'}
+                                </div>
+                                <div className="text-[11px] text-money-muted truncate">
+                                  {it.account_name} · {formatFrequency(it.frequency, true)}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span
+                                className={`text-xs font-bold tabular-nums ${
+                                  it.amount > 0 ? 'text-money-positive-ink' : ''
+                                }`}
+                              >
+                                {it.amount > 0
+                                  ? `+${formatCurrency(it.amount)}`
+                                  : `−${formatCurrency(Math.abs(it.amount))}`}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={busyId === it.id}
+                                onClick={(e) => handleApprove(e, it)}
+                                className="px-2 py-1 rounded-lg bg-money-accent-soft text-money-accent text-[11px] font-bold cursor-pointer"
+                              >
+                                {it.is_due ? 'Approve' : 'Enter'}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
                 </div>
-              )}
-            </div>
+              </div>
+            );
+          })()
+        ) : (
+        <div className="money-card bg-money-paper rounded-2xl border border-money-line overflow-hidden">
+          {filtered.length === 0 ? (
+            <EmptyState
+              icon={<CalendarClock className="w-5 h-5" />}
+              title={
+                search || filterTab !== 'all' || accountFilter
+                  ? 'No scheduled transactions match'
+                  : 'No scheduled bills or paychecks yet'
+              }
+              description={
+                search || filterTab !== 'all' || accountFilter
+                  ? 'Try adjusting your search or filter tabs.'
+                  : 'Add recurring bills, paychecks, and transfers to forecast your 30-day cash flow.'
+              }
+              action={
+                scheduled.length === 0 ? (
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onAddScheduled('paycheck')}
+                      className="px-3.5 py-2 rounded-xl bg-money-positive-soft text-money-positive-ink text-xs font-bold inline-flex items-center gap-1.5 hover:brightness-95 transition cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Paycheck
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onAddScheduled('bill')}
+                      className="px-3.5 py-2 rounded-xl bg-money-accent-soft text-money-accent text-xs font-bold inline-flex items-center gap-1.5 hover:brightness-95 transition cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Bill
+                    </button>
+                  </div>
+                ) : undefined
+              }
+            />
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            <div className="divide-y divide-money-divider">
               {/* Desktop Column Header (lg+) */}
-              <div className="hidden lg:grid lg:grid-cols-[minmax(200px,1.4fr)_190px_170px_120px_156px] items-center px-4 py-2.5 bg-[#F7F8FA] dark:bg-[#141824] border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">
+              <div className="hidden lg:grid lg:grid-cols-[minmax(200px,1.4fr)_190px_170px_120px_156px] items-center px-4 py-2.5 bg-money-inset border-b border-money-line text-[11px] font-bold uppercase tracking-wider text-money-muted select-none">
                 <span>Payee & Account</span>
                 <span>Schedule</span>
                 <span>Category</span>
@@ -396,13 +781,13 @@ export function ScheduledPage({
                       : 'Scheduled Bill');
 
                 const categoryChip = paycheck ? (
-                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#D7F5E3] text-[#116A36] dark:bg-emerald-500/20 dark:text-emerald-300 max-w-full">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#1EA85C] shrink-0" />
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-money-positive-soft text-money-positive-ink dark:bg-money-positive/20 max-w-full">
+                    <span className="h-1.5 w-1.5 rounded-full bg-money-positive shrink-0" />
                     <span className="truncate">Ready to Assign</span>
                   </span>
                 ) : transfer ? (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                    <ArrowLeftRight className="w-3 h-3 text-[#3B5EDA]" />
+                    <ArrowLeftRight className="w-3 h-3 text-money-accent" />
                     Transfer
                   </span>
                 ) : item.category_name ? (
@@ -410,46 +795,82 @@ export function ScheduledPage({
                     {item.category_name}
                   </span>
                 ) : (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/20 dark:text-amber-300">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-money-caution-soft text-money-caution-ink dark:bg-money-caution/20">
                     Uncategorized
                   </span>
                 );
 
-                const avatar = (
-                  <div
-                    className={`h-9 w-9 rounded-full flex items-center justify-center shrink-0 ${
-                      transfer
-                        ? 'bg-slate-100 dark:bg-slate-800 text-[#3B5EDA] dark:text-[#8CA4FF]'
-                        : paycheck
-                          ? 'bg-[#D7F5E3] dark:bg-emerald-500/20 text-[#116A36] dark:text-emerald-300'
-                          : 'bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF]'
-                    }`}
-                  >
-                    {transfer ? (
-                      <ArrowLeftRight className="w-4 h-4" />
-                    ) : paycheck ? (
+                const avatar =
+                  paycheck && !item.payee ? (
+                    <div className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0 bg-money-positive-soft text-money-positive-ink">
                       <ArrowDownLeft className="w-4 h-4" />
-                    ) : (
-                      <CalendarClock className="w-4 h-4" />
-                    )}
-                  </div>
-                );
+                    </div>
+                  ) : (
+                    <PayeeLogo
+                      name={title}
+                      logoDomain={item.payee_logo_domain}
+                      isTransfer={transfer}
+                      size="md"
+                    />
+                  );
 
                 const formattedAmt =
                   item.amount > 0
                     ? `+${formatCurrency(item.amount)}`
                     : `−${formatCurrency(Math.abs(item.amount))}`;
 
+                const swipeOffset = swipeState?.id === item.id ? swipeState.offsetX : 0;
+
                 return (
                   <div
                     key={item.id}
+                    onTouchStart={(e) => {
+                      const t = e.touches[0];
+                      touchStartRef.current = { id: item.id, x: t.clientX, y: t.clientY };
+                    }}
+                    onTouchMove={(e) => {
+                      const start = touchStartRef.current;
+                      if (!start || start.id !== item.id) return;
+                      const dx = e.touches[0].clientX - start.x;
+                      const dy = Math.abs(e.touches[0].clientY - start.y);
+                      if (dy > 28 && Math.abs(dx) < dy) return;
+                      if (dx > 8) {
+                        setSwipeState({ id: item.id, offsetX: Math.min(104, dx) });
+                      } else if (swipeState?.id === item.id) {
+                        setSwipeState(null);
+                      }
+                    }}
+                    onTouchEnd={(e) => {
+                      if (swipeState?.id === item.id && swipeState.offsetX >= 72) {
+                        setSwipeState(null);
+                        touchStartRef.current = null;
+                        void handleApprove(e as unknown as React.MouseEvent, item);
+                        return;
+                      }
+                      setSwipeState(null);
+                      touchStartRef.current = null;
+                    }}
                     onClick={() => onEditScheduled(item)}
-                    className={`px-4 py-3 transition cursor-pointer ${
-                      item.is_due
-                        ? 'bg-[#FEF3C7]/45 dark:bg-amber-500/10 hover:bg-[#FEF3C7]/75'
-                        : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/35'
-                    }`}
+                    className="relative overflow-hidden"
                   >
+                    {swipeOffset > 0 && (
+                      <div className="absolute inset-y-0 left-0 w-28 bg-money-positive text-white flex items-center pl-4 text-xs font-bold gap-1 select-none">
+                        <Check className="w-4 h-4" />
+                        {item.is_due ? 'Approve' : 'Enter'}
+                      </div>
+                    )}
+                    <div
+                      style={
+                        swipeOffset > 0
+                          ? { transform: `translateX(${swipeOffset}px)` }
+                          : undefined
+                      }
+                      className={`relative px-4 py-3 transition cursor-pointer ${
+                        item.is_due
+                          ? 'bg-money-caution-soft/45 dark:bg-money-caution/10 hover:bg-money-caution-soft/75'
+                          : 'bg-money-paper hover:bg-money-inset/60'
+                      }`}
+                    >
                     {/* Roomy iPad & Mobile 2-line Card Row (< lg) */}
                     <div className="lg:hidden flex items-center justify-between gap-3">
                       <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -462,13 +883,13 @@ export function ScheduledPage({
                             <span
                               className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${
                                 item.is_due
-                                  ? 'bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/25 dark:text-amber-300'
+                                  ? 'bg-money-caution-soft text-money-caution-ink dark:bg-money-caution/25'
                                   : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                               }`}
                             >
                               {item.is_due ? 'Due Now' : formatDateShort(item.next_date)}
                             </span>
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100/90 dark:bg-slate-800 text-slate-500 dark:text-slate-400 shrink-0">
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100/90 dark:bg-slate-800 text-money-muted dark:text-slate-400 shrink-0">
                               {formatFrequency(item.frequency, true)}
                             </span>
                             <button
@@ -476,8 +897,8 @@ export function ScheduledPage({
                               onClick={(e) => handleToggleAutoPost(e, item)}
                               className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold transition cursor-pointer shrink-0 ${
                                 item.auto_post === 1
-                                  ? 'bg-[#EEF2FF] dark:bg-indigo-500/25 text-[#3B5EDA] dark:text-[#8CA4FF]'
-                                  : 'bg-slate-100/70 dark:bg-slate-800/70 text-slate-400 hover:text-slate-600'
+                                  ? 'bg-money-accent-soft dark:bg-money-primary/25 text-money-accent'
+                                  : 'bg-slate-100/70 dark:bg-slate-800/70 text-money-muted hover:text-slate-600'
                               }`}
                             >
                               <Zap className="w-2.5 h-2.5" />
@@ -485,13 +906,13 @@ export function ScheduledPage({
                             </button>
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-money-muted">
                             <span className="font-medium text-slate-600 dark:text-slate-300 truncate">
                               {item.account_name}
                             </span>
                             {categoryChip}
                             {item.memo && (
-                              <span className="text-slate-400 truncate max-w-[180px]">
+                              <span className="text-money-muted truncate max-w-[180px]">
                                 · {item.memo}
                               </span>
                             )}
@@ -503,7 +924,7 @@ export function ScheduledPage({
                         <span
                           className={`text-[15px] font-extrabold tabular-nums ${
                             item.amount > 0
-                              ? 'text-[#116A36] dark:text-emerald-400'
+                              ? 'text-money-positive-ink'
                               : 'text-slate-900 dark:text-slate-100'
                           }`}
                         >
@@ -516,8 +937,8 @@ export function ScheduledPage({
                             onClick={(e) => handleApprove(e, item)}
                             className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer disabled:opacity-50 ${
                               item.is_due
-                                ? 'bg-[#1EA85C] hover:bg-[#178F4D] text-white'
-                                : 'bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF] hover:brightness-95'
+                                ? 'bg-money-positive hover:bg-money-positive-hover text-white'
+                                : 'bg-money-accent-soft dark:bg-money-primary/20 text-money-accent hover:brightness-95'
                             }`}
                           >
                             <Check className="w-3.5 h-3.5" />
@@ -528,7 +949,7 @@ export function ScheduledPage({
                             disabled={busyId === item.id}
                             onClick={(e) => handleSkip(e, item)}
                             title="Skip this occurrence"
-                            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-money-muted hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
                           >
                             <SkipForward className="w-3.5 h-3.5" />
                           </button>
@@ -544,7 +965,7 @@ export function ScheduledPage({
                           <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
                             {title}
                           </div>
-                          <div className="text-xs text-slate-500 truncate">
+                          <div className="text-xs text-money-muted truncate">
                             {item.account_name}
                             {item.memo ? ` · ${item.memo}` : ''}
                           </div>
@@ -555,13 +976,13 @@ export function ScheduledPage({
                         <span
                           className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
                             item.is_due
-                              ? 'bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/25 dark:text-amber-300'
+                              ? 'bg-money-caution-soft text-money-caution-ink dark:bg-money-caution/25'
                               : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                           }`}
                         >
                           {item.is_due ? 'Due Now' : formatDateShort(item.next_date)}
                         </span>
-                        <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100/90 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+                        <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100/90 dark:bg-slate-800 text-money-muted dark:text-slate-400">
                           {formatFrequency(item.frequency, true)}
                         </span>
                         <button
@@ -574,8 +995,8 @@ export function ScheduledPage({
                           }
                           className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold transition cursor-pointer ${
                             item.auto_post === 1
-                              ? 'bg-[#EEF2FF] dark:bg-indigo-500/25 text-[#3B5EDA] dark:text-[#8CA4FF]'
-                              : 'bg-slate-100/70 dark:bg-slate-800/70 text-slate-400 hover:text-slate-600'
+                              ? 'bg-money-accent-soft dark:bg-money-primary/25 text-money-accent'
+                              : 'bg-slate-100/70 dark:bg-slate-800/70 text-money-muted hover:text-slate-600'
                           }`}
                         >
                           <Zap className="w-2.5 h-2.5" />
@@ -588,7 +1009,7 @@ export function ScheduledPage({
                       <div
                         className={`text-right pr-3 text-sm font-bold tabular-nums ${
                           item.amount > 0
-                            ? 'text-[#116A36] dark:text-emerald-400'
+                            ? 'text-money-positive-ink'
                             : 'text-slate-900 dark:text-slate-100'
                         }`}
                       >
@@ -603,8 +1024,8 @@ export function ScheduledPage({
                           title={item.is_due ? 'Approve & Enter' : 'Enter Now Early'}
                           className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition cursor-pointer disabled:opacity-50 ${
                             item.is_due
-                              ? 'bg-[#1EA85C] hover:bg-[#178F4D] text-white'
-                              : 'bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF] hover:brightness-95'
+                              ? 'bg-money-positive hover:bg-money-positive-hover text-white'
+                              : 'bg-money-accent-soft dark:bg-money-primary/20 text-money-accent hover:brightness-95'
                           }`}
                         >
                           <Check className="w-3 h-3" />
@@ -615,7 +1036,7 @@ export function ScheduledPage({
                           disabled={busyId === item.id}
                           onClick={(e) => handleSkip(e, item)}
                           title="Skip this occurrence"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
+                          className="p-1.5 rounded-lg text-money-muted hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
                         >
                           <SkipForward className="w-3.5 h-3.5" />
                         </button>
@@ -626,7 +1047,7 @@ export function ScheduledPage({
                             onEditScheduled(item);
                           }}
                           title="Edit"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
+                          className="p-1.5 rounded-lg text-money-muted hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
@@ -635,11 +1056,12 @@ export function ScheduledPage({
                           disabled={busyId === item.id}
                           onClick={(e) => handleDelete(e, item)}
                           title="Delete"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 cursor-pointer"
+                          className="p-1.5 rounded-lg text-money-muted hover:text-money-danger-ink hover:bg-money-danger/10 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
+                    </div>
                     </div>
                   </div>
                 );
@@ -647,6 +1069,7 @@ export function ScheduledPage({
             </div>
           )}
         </div>
+        )}
       </div>
     </div>
   );

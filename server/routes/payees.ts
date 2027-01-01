@@ -1,11 +1,54 @@
 import { Hono } from 'hono';
 import { db } from '../db.js';
 import { requireAuth, type AppEnv } from '../auth.js';
+import { normalizeLogoDomain } from './logos.js';
 
 export const payeeRoutes = new Hono<AppEnv>();
 payeeRoutes.use('*', requireAuth);
 
 const SYSTEM_PAYEES = new Set(['Starting Balance', 'Reconciliation Balance Adjustment']);
+
+export interface PayeeRuleRow {
+  id: number;
+  match_type: 'contains' | 'starts_with' | 'exact';
+  pattern: string;
+  rename_to: string;
+  category_id: number | null;
+  is_income: number;
+  priority: number;
+  category_name?: string | null;
+  group_name?: string | null;
+}
+
+export function matchPayeeRule(
+  rawPayee: string,
+  rawMemo: string | undefined,
+  rules: PayeeRuleRow[]
+): PayeeRuleRow | null {
+  const hayPayee = rawPayee.trim().toLowerCase();
+  const hayFull = `${rawPayee} ${rawMemo || ''}`.trim().toLowerCase();
+  if (!hayFull) return null;
+  for (const r of rules) {
+    const pat = r.pattern.trim().toLowerCase();
+    if (!pat) continue;
+    if (r.match_type === 'exact' && hayPayee === pat) return r;
+    if (r.match_type === 'starts_with' && hayPayee.startsWith(pat)) return r;
+    if (r.match_type === 'contains' && hayFull.includes(pat)) return r;
+  }
+  return null;
+}
+
+export function getActivePayeeRules(): PayeeRuleRow[] {
+  return db
+    .prepare(
+      `SELECT r.*, c.name AS category_name, g.name AS group_name
+       FROM payee_rules r
+       LEFT JOIN categories c ON c.id = r.category_id
+       LEFT JOIN category_groups g ON g.id = c.group_id
+       ORDER BY r.priority DESC, LENGTH(r.pattern) DESC, r.id ASC`
+    )
+    .all() as PayeeRuleRow[];
+}
 
 export function ensurePayeeExists(name?: string | null) {
   const trimmed = name?.trim();
@@ -20,6 +63,7 @@ payeeRoutes.get('/payees', (c) => {
         p.id,
         p.name,
         p.name AS payee,
+        p.logo_domain,
         p.default_category_id,
         p.default_is_income,
         dc.name AS default_category_name,
@@ -85,6 +129,7 @@ payeeRoutes.post('/payees', async (c) => {
     name?: string;
     default_category_id?: number | null;
     default_is_income?: boolean;
+    logo_domain?: string;
   }>();
 
   const name = body.name?.trim();
@@ -95,11 +140,12 @@ payeeRoutes.post('/payees', async (c) => {
 
   const defaultIsIncome = body.default_is_income ? 1 : 0;
   const defaultCategoryId = defaultIsIncome ? null : (body.default_category_id ?? null);
+  const logoDomain = normalizeLogoDomain(body.logo_domain);
 
   try {
     const res = db
-      .prepare('INSERT INTO payees (name, default_category_id, default_is_income) VALUES (?, ?, ?)')
-      .run(name, defaultCategoryId, defaultIsIncome);
+      .prepare('INSERT INTO payees (name, default_category_id, default_is_income, logo_domain) VALUES (?, ?, ?, ?)')
+      .run(name, defaultCategoryId, defaultIsIncome, logoDomain);
     const created = db.prepare('SELECT * FROM payees WHERE id = ?').get(res.lastInsertRowid);
     return c.json({ payee: created }, 201);
   } catch (err: unknown) {
@@ -113,7 +159,7 @@ payeeRoutes.post('/payees', async (c) => {
 payeeRoutes.patch('/payees/:id', async (c) => {
   const id = Number(c.req.param('id'));
   const existing = db.prepare('SELECT * FROM payees WHERE id = ?').get(id) as
-    | { id: number; name: string; default_category_id: number | null; default_is_income: number }
+    | { id: number; name: string; default_category_id: number | null; default_is_income: number; logo_domain: string }
     | undefined;
   if (!existing) return c.json({ error: 'Payee not found' }, 404);
 
@@ -121,6 +167,7 @@ payeeRoutes.patch('/payees/:id', async (c) => {
     name?: string;
     default_category_id?: number | null;
     default_is_income?: boolean;
+    logo_domain?: string;
   }>();
 
   const nextName = body.name !== undefined ? body.name.trim() : existing.name;
@@ -148,12 +195,15 @@ payeeRoutes.patch('/payees/:id', async (c) => {
     : body.default_category_id !== undefined
       ? body.default_category_id
       : existing.default_category_id;
+  const nextLogoDomain =
+    body.logo_domain !== undefined ? normalizeLogoDomain(body.logo_domain) : existing.logo_domain;
 
   db.transaction(() => {
-    db.prepare('UPDATE payees SET name = ?, default_category_id = ?, default_is_income = ? WHERE id = ?').run(
+    db.prepare('UPDATE payees SET name = ?, default_category_id = ?, default_is_income = ?, logo_domain = ? WHERE id = ?').run(
       nextName,
       defaultCategoryId,
       defaultIsIncome,
+      nextLogoDomain,
       id
     );
 
@@ -267,4 +317,174 @@ payeeRoutes.delete('/payees/:id', async (c) => {
 
   db.prepare('DELETE FROM payees WHERE id = ?').run(id);
   return c.json({ ok: true, reassigned_transactions: 0, reassigned_scheduled: 0 });
+});
+
+// Smart Payee Import & Auto-Cleaning Rules
+payeeRoutes.get('/payee-rules', (c) => {
+  return c.json({ rules: getActivePayeeRules() });
+});
+
+payeeRoutes.post('/payee-rules', async (c) => {
+  const body = await c.req.json<{
+    match_type?: 'contains' | 'starts_with' | 'exact';
+    pattern?: string;
+    rename_to?: string;
+    category_id?: number | null;
+    is_income?: boolean;
+    apply_to_existing?: boolean;
+  }>();
+
+  const pattern = body.pattern?.trim();
+  const renameTo = body.rename_to?.trim();
+  if (!pattern || !renameTo) {
+    return c.json({ error: 'Both pattern and clean payee name are required' }, 400);
+  }
+  if (SYSTEM_PAYEES.has(renameTo)) {
+    return c.json({ error: 'That payee name is reserved by the system' }, 400);
+  }
+
+  const matchType =
+    body.match_type === 'starts_with' || body.match_type === 'exact' ? body.match_type : 'contains';
+  const isIncome = body.is_income ? 1 : 0;
+  const categoryId = isIncome ? null : (body.category_id ?? null);
+
+  const result = db.transaction(() => {
+    ensurePayeeExists(renameTo);
+    if (categoryId !== null || isIncome === 1) {
+      db.prepare(
+        `UPDATE payees
+         SET default_category_id = COALESCE(default_category_id, ?),
+             default_is_income = CASE WHEN default_category_id IS NULL AND default_is_income = 0 THEN ? ELSE default_is_income END
+         WHERE LOWER(name) = LOWER(?)`
+      ).run(categoryId, isIncome, renameTo);
+    }
+
+    const res = db
+      .prepare(
+        `INSERT INTO payee_rules (match_type, pattern, rename_to, category_id, is_income)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(matchType, pattern, renameTo, categoryId, isIncome);
+    const ruleId = Number(res.lastInsertRowid);
+
+    let retroCount = 0;
+    if (body.apply_to_existing) {
+      const ruleObj: PayeeRuleRow = {
+        id: ruleId,
+        match_type: matchType,
+        pattern,
+        rename_to: renameTo,
+        category_id: categoryId,
+        is_income: isIncome,
+        priority: 0,
+      };
+      const candidates = db
+        .prepare(
+          `SELECT id, payee, memo, category_id, is_income, is_split
+           FROM transactions
+           WHERE transfer_account_id IS NULL
+             AND payee NOT IN ('Starting Balance', 'Reconciliation Balance Adjustment')`
+        )
+        .all() as Array<{
+        id: number;
+        payee: string;
+        memo: string;
+        category_id: number | null;
+        is_income: number;
+        is_split: number;
+      }>;
+
+      const updPayeeOnly = db.prepare(
+        `UPDATE transactions SET payee = ?, updated_at = datetime('now') WHERE id = ?`
+      );
+      const updPayeeAndCat = db.prepare(
+        `UPDATE transactions SET payee = ?, category_id = ?, is_income = ?, updated_at = datetime('now') WHERE id = ?`
+      );
+
+      for (const tx of candidates) {
+        if (matchPayeeRule(tx.payee, tx.memo, [ruleObj])) {
+          const shouldSetCat =
+            tx.is_split === 0 &&
+            tx.category_id === null &&
+            tx.is_income === 0 &&
+            (categoryId !== null || isIncome === 1);
+          if (shouldSetCat) {
+            updPayeeAndCat.run(renameTo, categoryId, isIncome, tx.id);
+            retroCount++;
+          } else if (tx.payee !== renameTo) {
+            updPayeeOnly.run(renameTo, tx.id);
+            retroCount++;
+          }
+        }
+      }
+    }
+
+    return { ruleId, retroCount };
+  })();
+
+  const rule = db
+    .prepare(
+      `SELECT r.*, c.name AS category_name, g.name AS group_name
+       FROM payee_rules r
+       LEFT JOIN categories c ON c.id = r.category_id
+       LEFT JOIN category_groups g ON g.id = c.group_id
+       WHERE r.id = ?`
+    )
+    .get(result.ruleId);
+
+  return c.json({ rule, updated_transactions: result.retroCount }, 201);
+});
+
+payeeRoutes.patch('/payee-rules/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const existing = db.prepare('SELECT * FROM payee_rules WHERE id = ?').get(id) as PayeeRuleRow | undefined;
+  if (!existing) return c.json({ error: 'Rule not found' }, 404);
+
+  const body = await c.req.json<{
+    match_type?: 'contains' | 'starts_with' | 'exact';
+    pattern?: string;
+    rename_to?: string;
+    category_id?: number | null;
+    is_income?: boolean;
+  }>();
+
+  const matchType =
+    body.match_type && ['contains', 'starts_with', 'exact'].includes(body.match_type)
+      ? body.match_type
+      : existing.match_type;
+  const pattern = body.pattern !== undefined ? body.pattern.trim() : existing.pattern;
+  const renameTo = body.rename_to !== undefined ? body.rename_to.trim() : existing.rename_to;
+  if (!pattern || !renameTo) return c.json({ error: 'Pattern and payee name cannot be empty' }, 400);
+
+  const isIncome =
+    body.is_income !== undefined ? (body.is_income ? 1 : 0) : existing.is_income;
+  const categoryId = isIncome
+    ? null
+    : body.category_id !== undefined
+      ? body.category_id
+      : existing.category_id;
+
+  ensurePayeeExists(renameTo);
+  db.prepare(
+    `UPDATE payee_rules
+     SET match_type = ?, pattern = ?, rename_to = ?, category_id = ?, is_income = ?
+     WHERE id = ?`
+  ).run(matchType, pattern, renameTo, categoryId, isIncome, id);
+
+  const rule = db
+    .prepare(
+      `SELECT r.*, c.name AS category_name, g.name AS group_name
+       FROM payee_rules r
+       LEFT JOIN categories c ON c.id = r.category_id
+       LEFT JOIN category_groups g ON g.id = c.group_id
+       WHERE r.id = ?`
+    )
+    .get(id);
+  return c.json({ rule });
+});
+
+payeeRoutes.delete('/payee-rules/:id', (c) => {
+  const id = Number(c.req.param('id'));
+  db.prepare('DELETE FROM payee_rules WHERE id = ?').run(id);
+  return c.json({ ok: true });
 });

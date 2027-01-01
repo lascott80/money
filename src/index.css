@@ -3,40 +3,314 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+@theme inline {
+  --color-money-chrome: var(--money-chrome);
+  --color-money-primary: var(--money-primary);
+  --color-money-primary-hover: var(--money-primary-hover);
+  --color-money-accent: var(--money-accent);
+  --color-money-accent-soft: var(--money-accent-soft);
+  --color-money-focus: var(--money-focus);
+  --color-money-navy: var(--money-navy);
+  --color-money-navy-deep: var(--money-navy-deep);
+  --color-money-positive: var(--money-positive);
+  --color-money-positive-hover: var(--money-positive-hover);
+  --color-money-positive-ink: var(--money-positive-ink);
+  --color-money-positive-soft: var(--money-positive-soft);
+  --color-money-caution: var(--money-caution);
+  --color-money-caution-ink: var(--money-caution-ink);
+  --color-money-caution-soft: var(--money-caution-soft);
+  --color-money-danger: var(--money-danger);
+  --color-money-danger-ink: var(--money-danger-ink);
+  --color-money-danger-soft: var(--money-danger-soft);
+  --color-money-pool-ink: var(--money-pool-ink);
+  --color-money-pool-soft: var(--money-pool-soft);
+  --color-money-canvas: var(--money-canvas);
+  --color-money-paper: var(--money-paper);
+  --color-money-elevated: var(--money-elevated);
+  --color-money-inset: var(--money-inset);
+  --color-money-field: var(--money-field);
+  --color-money-line: var(--money-line);
+  --color-money-divider: var(--money-divider);
+  --color-money-ink: var(--money-ink);
+  --color-money-ink-secondary: var(--money-ink-secondary);
+  --color-money-muted: var(--money-muted);
+}
+
 :root {
   color-scheme: light;
-  --k-color-primary: #3b5eda;
-  --ynab-navy: #1e2952;
-  --ynab-navy-deep: #172042;
-  --ynab-blurple: #3b5eda;
-  --ynab-blurple-hover: #2f4ec8;
+  --font-money-num: 'Inter', 'Figtree', -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+  /* Midnight Navy shell chrome (nav bars, rail, sidebar, hero) */
+  --money-chrome: #162238;
+  --money-navy: #162238;
+  --money-navy-deep: #0f192b;
+  /* Soft Porcelain workspace surfaces (low-glare clarity for financial tables) */
+  --money-canvas: #edf2f7;
+  --money-paper: #fcfdfe;
+  --money-elevated: #ffffff;
+  --money-inset: #f1f5fa;
+  --money-field: #f6f8fc;
+  --money-line: #d6e0ec;
+  --money-divider: #e7eef6;
+  --money-ink: #0f172a;
+  --money-ink-secondary: #334155;
+  --money-muted: #52637c;
+  --money-card-shadow: 0 1px 2px rgba(15, 25, 43, 0.045), 0 6px 16px -6px rgba(15, 25, 43, 0.04);
+  --money-card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --money-popover-shadow: 0 12px 32px -6px rgba(15, 25, 43, 0.16), 0 2px 6px rgba(15, 25, 43, 0.06);
+  /* Brand Cobalt & Focus */
+  --money-primary: #2a59a2;
+  --money-primary-hover: #214987;
+  --money-accent: #1f4b8f;
+  --money-accent-soft: #e6effc;
+  --money-focus: #3b71c7;
+  /* Crisp Semantic Status Tokens */
+  --money-positive: #15803d;
+  --money-positive-hover: #166534;
+  --money-positive-ink: #115e38;
+  --money-positive-soft: #dcf5e7;
+  --money-caution: #b45309;
+  --money-caution-ink: #8a3d06;
+  --money-caution-soft: #fef3c7;
+  --money-danger: #be123c;
+  --money-danger-ink: #9f1239;
+  --money-danger-soft: #ffe4e8;
+  --money-pool-ink: #4338ca;
+  --money-pool-soft: #eceeff;
+  --k-color-primary: var(--money-primary);
 }
 
 .dark {
   color-scheme: dark;
-  --k-color-primary: #5b7cff;
-  --ynab-navy: #141b35;
-  --ynab-navy-deep: #0e1428;
-  --ynab-blurple: #5b7cff;
-  --ynab-blurple-hover: #496bf0;
+  --money-chrome: #0b1120;
+  --money-navy: #111b30;
+  --money-navy-deep: #090f1d;
+  --money-canvas: #0d121c;
+  --money-paper: #151c2b;
+  --money-elevated: #1b2437;
+  --money-inset: #1a2335;
+  --money-field: #111724;
+  --money-line: #27334a;
+  --money-divider: #1f293d;
+  --money-ink: #f1f5f9;
+  --money-ink-secondary: #cbd5e1;
+  --money-muted: #94a3b8;
+  --money-card-shadow: 0 2px 8px rgba(3, 7, 18, 0.36), 0 12px 26px -10px rgba(3, 7, 18, 0.32);
+  --money-card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --money-popover-shadow: 0 16px 38px -6px rgba(2, 6, 23, 0.62), 0 2px 8px rgba(2, 6, 23, 0.4);
+  --money-primary: #3b71c7;
+  --money-primary-hover: #4b82da;
+  --money-accent: #82b1ff;
+  --money-accent-soft: rgba(59, 113, 199, 0.22);
+  --money-focus: #6096ec;
+  --money-positive: #16a34a;
+  --money-positive-hover: #15803d;
+  --money-positive-ink: #6ee7b7;
+  --money-positive-soft: rgba(16, 185, 129, 0.18);
+  --money-caution: #d97706;
+  --money-caution-ink: #fcd34d;
+  --money-caution-soft: rgba(245, 158, 11, 0.18);
+  --money-danger: #e11d48;
+  --money-danger-ink: #fda4af;
+  --money-danger-soft: rgba(244, 63, 94, 0.18);
+  --money-pool-ink: #a5b4fc;
+  --money-pool-soft: rgba(99, 102, 241, 0.22);
+}
+
+.dark body {
+  color: var(--money-ink);
 }
 
 html,
 body,
-#root {
+#root,
+.k-app {
   height: 100%;
   height: 100dvh;
+  min-height: 0 !important;
+  max-height: 100dvh;
   margin: 0;
   padding: 0;
-  background-color: #1e2952;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background-color: var(--money-chrome);
+  color: var(--money-ink);
   font-family: 'Figtree', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
   -webkit-tap-highlight-color: transparent;
 }
 
-.dark html,
-.dark body,
-.dark #root {
-  background-color: #131a33;
+/* Prevent iOS Safari & PWA viewport auto-zoom on form fields (< 16px triggers zoom on iPhone) */
+@media (max-width: 639px) and (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.money-chrome {
+  background-color: var(--money-chrome);
+  background-image: radial-gradient(120% 180% at 10% 0%, rgba(59, 113, 199, 0.16) 0%, transparent 56%);
+  color: #f8fafc;
+}
+
+.money-card,
+.money-home-card,
+.money-report-card,
+.money-budget-grid,
+.money-register {
+  background-color: var(--money-paper);
+  border-color: var(--money-line);
+  box-shadow: var(--money-card-highlight), var(--money-card-shadow);
+}
+
+.money-popover {
+  background-color: var(--money-elevated);
+  border-color: var(--money-line);
+  box-shadow: var(--money-card-highlight), var(--money-popover-shadow);
+}
+
+.money-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--money-inset) 0%,
+    color-mix(in srgb, var(--money-line) 55%, var(--money-paper)) 50%,
+    var(--money-inset) 100%
+  );
+  background-size: 220% 100%;
+}
+
+.money-report-content .recharts-default-tooltip {
+  background: var(--money-paper) !important;
+  border-color: var(--money-line) !important;
+  box-shadow: 0 8px 24px rgba(15, 25, 43, 0.12);
+}
+
+.workspace-rail,
+.workspace-sidebar {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .workspace-rail {
+    display: flex;
+  }
+}
+
+@media (min-width: 1280px) and (pointer: fine), (min-width: 1440px) {
+  .workspace-rail,
+  .workspace-drawer {
+    display: none;
+  }
+
+  .workspace-sidebar {
+    display: flex;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .money-panel {
+    animation: money-panel-in 160ms ease-out;
+  }
+
+  .money-drawer-sheet {
+    animation: money-drawer-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .money-backdrop-in {
+    animation: money-fade-in 150ms ease-out;
+  }
+
+  .money-modal-in {
+    animation: money-sheet-up 210ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .money-sheet-right-in {
+    animation: money-sheet-up 210ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  @media (min-width: 640px) {
+    .money-modal-in {
+      animation: money-dialog-in 175ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .money-sheet-right-in {
+      animation: money-right-drawer-in 205ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+  }
+
+  .money-popover-in {
+    animation: money-popover-in 135ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .money-keypad-in {
+    animation: money-sheet-up 190ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .money-view-in {
+    animation: money-view-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .money-shimmer {
+    animation: money-shimmer-sweep 1.65s ease-in-out infinite;
+  }
+
+  @keyframes money-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes money-sheet-up {
+    from { opacity: 0.72; transform: translateY(20px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes money-dialog-in {
+    from { opacity: 0; transform: translateY(8px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  @keyframes money-right-drawer-in {
+    from { opacity: 0.75; transform: translateX(100%); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  @keyframes money-popover-in {
+    from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  @keyframes money-view-in {
+    from { opacity: 0; transform: translateY(3px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes money-shimmer-sweep {
+    0% { background-position: 100% 0; }
+    100% { background-position: -100% 0; }
+  }
+
+  @keyframes money-panel-in {
+    from { opacity: 0; transform: translateX(8px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  @keyframes money-drawer-in {
+    from { opacity: 0.6; transform: translateX(-100%); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+}
+
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--money-focus);
+  outline-offset: 2px;
 }
 
 /* Safe-area helpers for iPadOS / iOS PWAs and notched screens */
@@ -50,7 +324,9 @@ body,
 
 /* Tabular numbers for financial figures */
 .tabular-nums {
+  font-family: var(--font-money-num);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
 }
 
 /* Subtle custom scrollbars on desktop */
@@ -63,13 +339,461 @@ body,
   border-radius: 9999px;
 }
 
-/* YNAB striped spending bar pattern */
-.ynab-bar-spent {
-  background-image: repeating-linear-gradient(
-    -45deg,
-    rgba(255, 255, 255, 0.35),
-    rgba(255, 255, 255, 0.35) 3px,
-    transparent 3px,
-    transparent 6px
-  );
+@media print {
+  html,
+  body,
+  #root,
+  .k-app {
+    position: static !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  header.money-chrome,
+  nav.money-chrome,
+  .workspace-rail,
+  .workspace-sidebar,
+  .workspace-drawer,
+  .money-print-hide {
+    display: none !important;
+  }
+
+  div.money-chrome,
+  div.money-chrome > div,
+  .money-workspace,
+  .money-workspace > div,
+  .money-page-surface {
+    position: static !important;
+    overflow: visible !important;
+    height: auto !important;
+    background: #ffffff !important;
+  }
+
+  .money-card,
+  .money-report-card {
+    break-inside: avoid;
+    box-shadow: none !important;
+    border-color: #cbd5e1 !important;
+  }
+}
+
+.workspace-sidebar {
+  --sidebar-surface: var(--money-navy);
+  --sidebar-footer: var(--money-navy-deep);
+  --sidebar-border: rgba(255, 255, 255, 0.09);
+  --sidebar-text: #eef4fc;
+  --sidebar-muted: #9eb2cc;
+  --sidebar-hover: rgba(255, 255, 255, 0.08);
+  --sidebar-active: var(--money-primary);
+  --sidebar-active-text: #ffffff;
+  --sidebar-positive: #6ee7b7;
+  --sidebar-negative: #fda4af;
+  background: linear-gradient(180deg, #18253d 0%, var(--sidebar-surface) 38%, #131e33 100%);
+  border-color: var(--sidebar-border);
+  color: var(--sidebar-text);
+}
+
+.workspace-sidebar .money-sidebar-brand {
+  min-height: 72px;
+  padding-inline: 17px;
+  border-color: var(--sidebar-border);
+}
+
+.workspace-sidebar .money-sidebar-nav {
+  display: grid;
+  flex: 0 1 auto;
+  gap: 10px;
+  overflow-y: auto;
+  padding: 13px 11px;
+}
+
+.money-sidebar-group {
+  display: grid;
+  gap: 2px;
+}
+
+.workspace-sidebar .money-sidebar-label,
+.workspace-sidebar .money-sidebar-secondary {
+  color: var(--sidebar-muted);
+}
+
+.money-sidebar-label {
+  padding: 0 10px 3px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.workspace-sidebar .money-sidebar-icon,
+.workspace-sidebar .money-sidebar-link,
+.workspace-sidebar .money-sidebar-account,
+.workspace-sidebar .money-sidebar-section {
+  background: transparent;
+  color: var(--sidebar-text);
+  box-shadow: none;
+}
+
+.workspace-sidebar .money-sidebar-icon:hover,
+.workspace-sidebar .money-sidebar-link:hover,
+.workspace-sidebar .money-sidebar-account:hover,
+.workspace-sidebar .money-sidebar-section:hover,
+.money-sidebar-accounts-title:hover,
+.money-sidebar-add-account:hover {
+  background: var(--sidebar-hover);
+  color: var(--sidebar-text);
+}
+
+.workspace-sidebar :is(.money-sidebar-icon, .money-sidebar-account, .money-sidebar-accounts-title, .money-sidebar-link)[aria-current='page'] {
+  background: var(--sidebar-active);
+  color: var(--sidebar-active-text);
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.workspace-sidebar .money-sidebar-link svg {
+  color: var(--sidebar-muted);
+}
+
+.workspace-sidebar .money-sidebar-link[aria-current='page'] svg {
+  color: var(--sidebar-active-text);
+}
+
+.workspace-sidebar .money-sidebar-link {
+  min-height: 36px;
+  padding-inline: 10px;
+}
+
+.workspace-sidebar .money-sidebar-due {
+  background: var(--money-danger);
+  color: #ffffff;
+}
+
+.workspace-sidebar .money-sidebar-accounts {
+  border-color: var(--sidebar-border);
+  padding-inline: 11px;
+}
+
+.money-sidebar-accounts-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.money-sidebar-accounts-title,
+.money-sidebar-add-account {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding-inline: 8px;
+  border-radius: 7px;
+  color: var(--sidebar-text);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.workspace-sidebar .money-sidebar-section {
+  border-radius: 6px;
+  color: var(--sidebar-muted);
+  font-size: 11px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.workspace-sidebar .money-sidebar-amount {
+  color: var(--sidebar-muted);
+}
+
+.workspace-sidebar [aria-current='page'] .money-sidebar-amount {
+  color: var(--sidebar-active-text);
+}
+
+.workspace-sidebar :is(.money-sidebar-amount, .money-sidebar-total)[data-negative] {
+  color: var(--sidebar-negative);
+}
+
+.workspace-sidebar .money-sidebar-total:not([data-negative]) {
+  color: var(--sidebar-positive);
+}
+
+.workspace-sidebar .money-sidebar-footer {
+  background: var(--sidebar-footer);
+  border-color: var(--sidebar-border);
+}
+
+.workspace-sidebar .money-sidebar-quick-add {
+  min-height: 38px;
+  background: #3366b8;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 2px 6px rgba(0, 0, 0, 0.22);
+}
+
+.workspace-sidebar .money-sidebar-quick-add:hover {
+  background: #3d72c9;
+}
+
+.money-desktop-only {
+  display: none;
+}
+
+@media (min-width: 1280px) and (pointer: fine) {
+  .money-workspace {
+    --workspace-gutter: clamp(24px, 2vw, 36px);
+    --workspace-border: var(--money-line);
+    --workspace-panel: var(--money-paper);
+    --workspace-surface: var(--money-canvas);
+    --workspace-inset: var(--money-inset);
+    --workspace-selected: var(--money-accent-soft);
+    --workspace-subtle: var(--money-muted);
+    background: var(--workspace-surface);
+  }
+
+  .money-desktop-only {
+    display: revert;
+  }
+
+  .money-desktop-hide {
+    display: none;
+  }
+
+  .money-page-header {
+    padding: 19px var(--workspace-gutter);
+    background: var(--workspace-panel);
+    border-color: var(--workspace-border);
+  }
+
+  .money-page-title {
+    font-size: 1.625rem;
+    line-height: 1.15;
+    font-weight: 750;
+    letter-spacing: -.025em;
+  }
+
+  .money-workspace-toolbar,
+  .money-workspace-gutter {
+    padding-inline: var(--workspace-gutter);
+  }
+
+  .money-workspace-toolbar {
+    background: var(--workspace-surface);
+  }
+
+  .money-page-surface {
+    background: var(--workspace-surface);
+  }
+
+  .money-desktop-home {
+    display: grid;
+    max-width: 92rem;
+    gap: 20px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .money-desktop-home > * {
+    margin-block: 0;
+  }
+
+  .money-home-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .money-home-summary h2 {
+    margin-bottom: 9px;
+  }
+
+  .money-home-main {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+  }
+
+  .money-home-hero {
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 22px 24px;
+    background: linear-gradient(125deg, #10192b 0%, #192a47 62%, #24406e 100%);
+    box-shadow: 0 10px 26px rgba(15, 25, 43, 0.14);
+  }
+
+  .money-home-hero .money-home-amount {
+    font-size: clamp(2rem, 3.6vw, 3.25rem);
+  }
+
+  .money-home-card,
+  .money-report-card,
+  .money-register,
+  .money-budget-grid {
+    border-color: var(--workspace-border);
+    background-color: var(--workspace-panel);
+    border-radius: 14px;
+    box-shadow: var(--money-card-highlight), var(--money-card-shadow);
+  }
+
+  .money-home-card > header,
+  .money-home-card-heading {
+    min-height: 50px;
+    border-color: var(--workspace-border);
+  }
+
+  .money-home-summary .money-home-card {
+    padding: 13px 15px;
+  }
+
+  .money-home-summary .money-home-card strong {
+    font-size: 22px;
+    letter-spacing: -.02em;
+  }
+
+  .money-register {
+    margin-inline: var(--workspace-gutter);
+  }
+
+  .money-register :is(thead tr, .money-register-date),
+  .money-budget-column-head {
+    background: var(--workspace-inset);
+    color: var(--workspace-subtle);
+    border-color: var(--workspace-border);
+  }
+
+  .money-budget-grid,
+  .money-register {
+    overflow: clip;
+  }
+
+  @container register (min-width: 660px) {
+    .money-register-table-wrap {
+      overflow: visible;
+    }
+
+    .money-register-column-head {
+      position: sticky;
+      top: 0;
+      z-index: 11;
+    }
+  }
+
+  .money-month-button {
+    width: 38px;
+    height: 38px;
+    border-radius: 9px;
+    background: var(--workspace-surface);
+    border-color: var(--workspace-border);
+  }
+
+  .money-register-table :is(td, th) {
+    padding-block: 10px;
+  }
+
+  .money-register-row[data-current='true'] {
+    background: var(--workspace-selected);
+  }
+
+  .money-detail-pane {
+    border-color: var(--workspace-border);
+    background: var(--workspace-surface);
+  }
+
+  .money-transaction-pane {
+    width: clamp(350px, 27vw, 444px);
+  }
+
+  .money-detail-pane > section {
+    background: var(--workspace-panel);
+    border-color: var(--workspace-border);
+  }
+
+  .money-budget-inspector-heading {
+    position: sticky;
+    top: -16px;
+    z-index: 12;
+    padding: 14px 16px;
+    margin: -16px -16px 16px;
+    background: var(--workspace-panel);
+    border-bottom: 1px solid var(--workspace-border);
+  }
+
+  .money-budget-inspector-heading h2 {
+    font-size: 1.125rem;
+  }
+
+  .money-reflect-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+
+  .money-reflect-title {
+    padding-bottom: 0;
+  }
+
+  .money-reflect-tabs {
+    gap: 3px;
+    padding: 4px;
+    background: var(--workspace-inset);
+    border: 1px solid var(--workspace-border);
+    border-radius: 10px;
+  }
+
+  .money-reflect-tabs button {
+    min-height: 36px;
+    padding: 4px 12px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: var(--workspace-subtle);
+  }
+
+  .money-reflect-tabs button[aria-pressed='true'] {
+    color: inherit;
+    background: var(--workspace-panel);
+    border-color: var(--workspace-border);
+  }
+
+  .money-report-content {
+    padding-block: 6px 20px;
+  }
+
+  .money-spending-layout[data-detail='true'] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.9fr);
+    align-items: start;
+  }
+
+  .money-spending-layout[data-detail='true'] > .money-spending-detail {
+    grid-column: auto;
+  }
+
+  .money-report-content .recharts-pie-sector path {
+    stroke: var(--workspace-panel);
+  }
+
+  .money-spending-chart {
+    height: clamp(270px, 34vh, 370px);
+  }
+
+  .money-report-content .recharts-default-tooltip {
+    background: var(--workspace-panel) !important;
+    border: 1px solid var(--workspace-border) !important;
+    border-radius: 9px;
+    box-shadow: 0 4px 14px #101b3220;
+  }
+
+  .money-report-content .recharts-cartesian-axis-tick-value {
+    fill: var(--workspace-subtle);
+  }
+
+  .money-trend-chart {
+    height: clamp(310px, 43vh, 470px);
+  }
+
+  .money-report-metrics {
+    gap: 16px;
+  }
+
+  .money-report-metrics > div {
+    padding: 18px 20px;
+  }
 }

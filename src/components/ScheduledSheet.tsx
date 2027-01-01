@@ -225,7 +225,7 @@ export function ScheduledSheet({
             type="submit"
             form="scheduled-sheet-form"
             disabled={saving}
-            className="px-3 py-1 rounded-lg bg-[#3B5EDA] hover:bg-[#4E6FF0] text-white text-xs font-bold flex items-center gap-1 shadow-xs transition cursor-pointer disabled:opacity-60"
+            className="px-3 py-1 rounded-lg bg-money-primary hover:bg-money-primary-hover text-white text-xs font-bold flex items-center gap-1 shadow-xs transition cursor-pointer disabled:opacity-60"
           >
             <Check className="w-3.5 h-3.5" />
             <span>{saving ? 'Saving...' : 'Save'}</span>
@@ -240,27 +240,27 @@ export function ScheduledSheet({
           {/* Quick Presets when creating a new scheduled item */}
           {!item && (
             <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1 shrink-0 mr-0.5">
-                <Sparkles className="w-3 h-3 text-[#3B5EDA]" /> Quick:
+              <span className="text-[10px] font-bold uppercase tracking-wider text-money-muted flex items-center gap-1 shrink-0 mr-0.5">
+                <Sparkles className="w-3 h-3 text-money-accent" /> Quick:
               </span>
               <button
                 type="button"
                 onClick={() => applyPreset('paycheck_biweekly')}
-                className="px-2.5 py-1 rounded-full bg-[#D7F5E3]/80 dark:bg-emerald-500/20 text-[#116A36] dark:text-emerald-300 text-[11px] font-bold whitespace-nowrap hover:brightness-95 transition cursor-pointer"
+                className="px-2.5 py-1 rounded-full bg-money-positive-soft/80 dark:bg-money-positive/20 text-money-positive-ink text-[11px] font-bold whitespace-nowrap hover:brightness-95 transition cursor-pointer"
               >
                 + Biweekly Paycheck
               </button>
               <button
                 type="button"
                 onClick={() => applyPreset('paycheck_semimonthly')}
-                className="px-2.5 py-1 rounded-full bg-[#D7F5E3]/80 dark:bg-emerald-500/20 text-[#116A36] dark:text-emerald-300 text-[11px] font-bold whitespace-nowrap hover:brightness-95 transition cursor-pointer"
+                className="px-2.5 py-1 rounded-full bg-money-positive-soft/80 dark:bg-money-positive/20 text-money-positive-ink text-[11px] font-bold whitespace-nowrap hover:brightness-95 transition cursor-pointer"
               >
                 + 1st & 15th Paycheck
               </button>
               <button
                 type="button"
                 onClick={() => applyPreset('monthly_bill')}
-                className="px-2.5 py-1 rounded-full bg-[#EEF2FF] dark:bg-indigo-500/20 text-[#3B5EDA] dark:text-[#8CA4FF] text-[11px] font-bold whitespace-nowrap hover:brightness-95 transition cursor-pointer"
+                className="px-2.5 py-1 rounded-full bg-money-accent-soft dark:bg-money-primary/20 text-money-accent text-[11px] font-bold whitespace-nowrap hover:brightness-95 transition cursor-pointer"
               >
                 + Monthly Bill
               </button>
@@ -283,10 +283,10 @@ export function ScheduledSheet({
                 className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                   mode === m.id
                     ? m.id === 'income'
-                      ? 'bg-[#1EA85C] text-white shadow-2xs'
+                      ? 'bg-money-positive text-white shadow-2xs'
                       : m.id === 'expense'
-                        ? 'bg-[#1E2952] dark:bg-[#4E60FF] text-white shadow-2xs'
-                        : 'bg-[#3B5EDA] text-white shadow-2xs'
+                        ? 'bg-money-navy dark:bg-money-primary text-white shadow-2xs'
+                        : 'bg-money-primary text-white shadow-2xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
@@ -296,7 +296,7 @@ export function ScheduledSheet({
           </div>
 
           {error && (
-            <div className="p-2.5 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-semibold">
+            <div className="p-2.5 rounded-lg bg-money-danger/10 text-money-danger-ink text-xs font-semibold">
               {error}
             </div>
           )}
@@ -305,17 +305,17 @@ export function ScheduledSheet({
           <div
             className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition ${
               keypadOpen
-                ? 'border-[#3B5EDA] ring-2 ring-[#3B5EDA]/15 bg-[#EEF2FF]/60 dark:bg-indigo-500/10'
+                ? 'border-money-focus ring-2 ring-money-focus/15 bg-money-accent-soft/60 dark:bg-money-primary/10'
                 : mode === 'income'
-                  ? 'border-emerald-200 dark:border-emerald-500/30 bg-[#D7F5E3]/35 dark:bg-emerald-500/10'
-                  : 'border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/80'
+                  ? 'border-money-positive/25 dark:border-money-positive/30 bg-money-positive-soft/35 dark:bg-money-positive/10'
+                  : 'border-money-line dark:border-slate-700 bg-money-field/80 dark:bg-slate-900/80'
             }`}
           >
             <div className="shrink-0">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-money-muted leading-none">
                 {mode === 'income' ? 'Paycheck / Inflow' : mode === 'transfer' ? 'Transfer Amount' : 'Bill Amount'}
               </div>
-              <div className="text-[11px] text-slate-400 mt-0.5 hidden sm:block">
+              <div className="text-[11px] text-money-muted mt-0.5 hidden sm:block">
                 {shouldUseTouchKeypad() ? 'Tap to enter with keypad' : 'Supports math like 2400-150'}
               </div>
             </div>
@@ -329,9 +329,9 @@ export function ScheduledSheet({
               }}
               className={`xl:hidden flex-1 text-right text-2xl font-extrabold tabular-nums tracking-tight py-0.5 cursor-pointer select-none touch-manipulation ${
                 mode === 'income'
-                  ? 'text-[#116A36] dark:text-emerald-400'
+                  ? 'text-money-positive-ink'
                   : absAmountCents === 0
-                    ? 'text-slate-400'
+                    ? 'text-money-muted'
                     : 'text-slate-900 dark:text-white'
               }`}
             >
@@ -342,13 +342,13 @@ export function ScheduledSheet({
             <div className="hidden xl:flex items-center justify-end flex-1 gap-1">
               <span
                 className={`text-xl font-extrabold ${
-                  mode === 'income' ? 'text-[#116A36] dark:text-emerald-400' : 'text-slate-400'
+                  mode === 'income' ? 'text-money-positive-ink' : 'text-money-muted'
                 }`}
               >
                 {mode === 'income' ? '+$' : mode === 'expense' ? '−$' : '$'}
               </span>
               <input
-                autoFocus={!item}
+                autoFocus={!item && typeof window !== 'undefined' && window.innerWidth >= 1280}
                 type="text"
                 inputMode="decimal"
                 placeholder="0.00"
@@ -357,7 +357,7 @@ export function ScheduledSheet({
                 onChange={(e) => setAmountStr(e.target.value)}
                 className={`w-36 bg-transparent text-right text-2xl font-extrabold tabular-nums outline-none ${
                   mode === 'income'
-                    ? 'text-[#116A36] dark:text-emerald-400'
+                    ? 'text-money-positive-ink'
                     : 'text-slate-900 dark:text-white'
                 }`}
               />
@@ -366,14 +366,14 @@ export function ScheduledSheet({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="min-w-0">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
                 Frequency
               </label>
               <select
                 value={frequency}
                 onFocus={() => setKeypadOpen(false)}
                 onChange={(e) => setFrequency(e.target.value as ScheduledFrequency)}
-                className="w-full min-w-0 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+                className="w-full min-w-0 px-3 py-2 rounded-lg bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-sm outline-none focus:border-money-focus"
               >
                 {FREQUENCY_OPTIONS.map((f) => (
                   <option key={f.value} value={f.value}>
@@ -383,7 +383,7 @@ export function ScheduledSheet({
               </select>
             </div>
             <div className="min-w-0">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
                 Next Date
               </label>
               <input
@@ -391,21 +391,21 @@ export function ScheduledSheet({
                 value={nextDate}
                 onFocus={() => setKeypadOpen(false)}
                 onChange={(e) => setNextDate(e.target.value)}
-                className="w-full min-w-0 max-w-full appearance-none px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+                className="w-full min-w-0 max-w-full appearance-none px-3 py-2 rounded-lg bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-sm outline-none focus:border-money-focus"
               />
             </div>
           </div>
 
           <div className={mode === 'transfer' ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : ''}>
             <div className="min-w-0">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
                 {mode === 'transfer' ? 'From Account' : mode === 'income' ? 'Deposit To Account' : 'Account'}
               </label>
               <select
                 value={accountId}
                 onFocus={() => setKeypadOpen(false)}
                 onChange={(e) => setAccountId(Number(e.target.value))}
-                className="w-full min-w-0 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+                className="w-full min-w-0 px-3 py-2 rounded-lg bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-sm outline-none focus:border-money-focus"
               >
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -417,14 +417,14 @@ export function ScheduledSheet({
 
             {mode === 'transfer' && (
               <div className="min-w-0">
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
                   To Account
                 </label>
                 <select
                   value={transferAccountId}
                   onFocus={() => setKeypadOpen(false)}
                   onChange={(e) => setTransferAccountId(Number(e.target.value))}
-                  className="w-full min-w-0 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+                  className="w-full min-w-0 px-3 py-2 rounded-lg bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-sm outline-none focus:border-money-focus"
                 >
                   {accounts
                     .filter((a) => a.id !== accountId)
@@ -440,7 +440,7 @@ export function ScheduledSheet({
 
           {mode !== 'transfer' && (
             <div onFocus={() => setKeypadOpen(false)}>
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
                 {mode === 'income' ? 'Employer / Source' : 'Payee'}
               </label>
               <PayeeCombobox
@@ -464,7 +464,7 @@ export function ScheduledSheet({
 
           {mode === 'expense' && (
             <div onFocus={() => setKeypadOpen(false)}>
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
                 Category
               </label>
               <CategoryCombobox
@@ -479,13 +479,13 @@ export function ScheduledSheet({
           )}
 
           {/* Auto-post toggle + Optional End Date */}
-          <div className="rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3 space-y-3">
+          <div className="rounded-xl bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 p-3 space-y-3">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                   Auto-enter on due date
                 </div>
-                <div className="text-[11px] text-slate-400">
+                <div className="text-[11px] text-money-muted">
                   {autoPost
                     ? 'Posts automatically into the register when due'
                     : 'Waits for your 1-tap approval when due'}
@@ -497,7 +497,7 @@ export function ScheduledSheet({
                 aria-checked={autoPost}
                 onClick={() => setAutoPost((v) => !v)}
                 className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                  autoPost ? 'bg-[#3B5EDA]' : 'bg-slate-200 dark:bg-slate-700'
+                  autoPost ? 'bg-money-primary' : 'bg-slate-200 dark:bg-slate-700'
                 }`}
               >
                 <span
@@ -509,9 +509,9 @@ export function ScheduledSheet({
             </div>
 
             {frequency !== 'once' && (
-              <div className="pt-2.5 border-t border-slate-200/70 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="pt-2.5 border-t border-money-line/70 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="min-w-0">
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-money-muted mb-1">
                     End Date (Optional)
                   </label>
                   <input
@@ -519,11 +519,11 @@ export function ScheduledSheet({
                     value={endDate}
                     onFocus={() => setKeypadOpen(false)}
                     onChange={(e) => setEndDate(e.target.value)}
-                    className="w-full min-w-0 max-w-full appearance-none px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-[#3B5EDA]"
+                    className="w-full min-w-0 max-w-full appearance-none px-2.5 py-1.5 rounded-lg bg-money-paper border border-money-line text-xs outline-none focus:border-money-focus"
                   />
                 </div>
                 <div className="min-w-0">
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-money-muted mb-1">
                     Memo
                   </label>
                   <input
@@ -532,15 +532,15 @@ export function ScheduledSheet({
                     value={memo}
                     onFocus={() => setKeypadOpen(false)}
                     onChange={(e) => setMemo(e.target.value)}
-                    className="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-[#3B5EDA]"
+                    className="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-money-paper border border-money-line text-xs outline-none focus:border-money-focus"
                   />
                 </div>
               </div>
             )}
 
             {frequency === 'once' && (
-              <div className="pt-2.5 border-t border-slate-200/70 dark:border-slate-800">
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+              <div className="pt-2.5 border-t border-money-line/70 dark:border-slate-800">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-money-muted mb-1">
                   Memo
                 </label>
                 <input
@@ -549,7 +549,7 @@ export function ScheduledSheet({
                   value={memo}
                   onFocus={() => setKeypadOpen(false)}
                   onChange={(e) => setMemo(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-[#3B5EDA]"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-money-paper border border-money-line text-xs outline-none focus:border-money-focus"
                 />
               </div>
             )}
@@ -561,7 +561,7 @@ export function ScheduledSheet({
                 type="button"
                 onClick={handleDelete}
                 disabled={saving}
-                className="px-3 py-2 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-500/10 flex items-center gap-1.5 cursor-pointer"
+                className="px-3 py-2 rounded-lg text-xs font-semibold text-money-danger-ink hover:bg-money-danger/10 flex items-center gap-1.5 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" /> Delete
               </button>
@@ -582,7 +582,7 @@ export function ScheduledSheet({
               <button
                 type="submit"
                 disabled={saving}
-                className="px-4 py-2 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-60"
+                className="px-4 py-2 rounded-lg bg-money-primary hover:bg-money-primary-hover text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-60"
               >
                 {saving ? 'Saving...' : item ? 'Save Changes' : 'Save Schedule'}
               </button>

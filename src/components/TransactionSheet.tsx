@@ -1,5 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, Flag, Check, Lock, Split, CalendarClock } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
+import {
+  Plus,
+  Trash2,
+  Flag,
+  Check,
+  Lock,
+  Split,
+  CalendarClock,
+  Paperclip,
+  ExternalLink,
+  FileText,
+} from 'lucide-react';
 import { api } from '../lib/api';
 import {
   centsToInputString,
@@ -17,9 +28,11 @@ import {
   type PayeeInfo,
   type ScheduledFrequency,
   type Transaction,
+  type TransactionAttachment,
 } from '../lib/types';
 import { ResponsiveModal } from './ResponsiveModal';
 import { BudgetKeypad } from './BudgetKeypad';
+import { TouchCurrencyField } from './TouchCurrencyField';
 import { CategoryCombobox } from './CategoryCombobox';
 import { PayeeCombobox } from './PayeeCombobox';
 import { useUndo } from '../context/UndoContext';
@@ -35,6 +48,7 @@ function getYesterdayISO(): string {
 
 interface TransactionSheetProps {
   opened: boolean;
+  inline?: boolean;
   transaction: Transaction | null;
   defaultAccountId?: number | null;
   accounts: Account[];
@@ -54,6 +68,7 @@ interface SplitDraft {
 
 export function TransactionSheet({
   opened,
+  inline = false,
   transaction,
   defaultAccountId,
   accounts,
@@ -63,6 +78,7 @@ export function TransactionSheet({
   onSaved,
 }: TransactionSheetProps) {
   const { showToast } = useUndo();
+  const formId = useId();
   const openAccounts = useMemo(() => accounts.filter((a) => a.closed === 0), [accounts]);
 
   const payeeLookup = useMemo(() => {
@@ -92,11 +108,68 @@ export function TransactionSheet({
   const [autoPost, setAutoPost] = useState(false);
   const [keypadOpen, setKeypadOpen] = useState(false);
   const [keypadFresh, setKeypadFresh] = useState(true);
+  const [attachments, setAttachments] = useState<TransactionAttachment[]>([]);
+  const [pendingReceipt, setPendingReceipt] = useState<File | null>(null);
+  const [uploadingReceipt, setUploadingReceipt] = useState(false);
+
+  useEffect(() => {
+    if (opened) {
+      setAttachments(transaction?.attachments || []);
+      setPendingReceipt(null);
+    }
+  }, [opened, transaction]);
+
+  const uploadAttachmentFile = async (txId: number, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    const res = await fetch(`/api/transactions/${txId}/attachments`, {
+      method: 'POST',
+      credentials: 'include',
+      body: form,
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error((data as { error?: string }).error || 'Failed to upload receipt');
+    }
+    const data = (await res.json()) as { attachment: TransactionAttachment };
+    return data.attachment;
+  };
+
+  const handleSelectAttachment = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!transaction) {
+      setPendingReceipt(file);
+      return;
+    }
+    setUploadingReceipt(true);
+    setError('');
+    try {
+      const created = await uploadAttachmentFile(transaction.id, file);
+      setAttachments((prev) => [...prev, created]);
+      onSaved();
+      showToast(`Attached "${created.original_name}"`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not upload receipt');
+    } finally {
+      setUploadingReceipt(false);
+    }
+  };
+
+  const handleDeleteAttachment = async (att: TransactionAttachment) => {
+    await api.del(`/api/attachments/${att.id}`);
+    setAttachments((prev) => prev.filter((a) => a.id !== att.id));
+    onSaved();
+    showToast(`Removed "${att.original_name}"`);
+  };
 
   const shouldUseTouchKeypad = () =>
     typeof window !== 'undefined' &&
     (window.innerWidth < 1280 || window.matchMedia('(pointer: coarse)').matches);
 
+  const fallbackAccountId = defaultAccountId || openAccounts[0]?.id || accounts[0]?.id || 0;
+  const fallbackTransferId = openAccounts.find((account) => account.id !== fallbackAccountId)?.id || 0;
   useEffect(() => {
     if (!opened) {
       setKeypadOpen(false);
@@ -105,7 +178,13 @@ export function TransactionSheet({
     setError('');
     setRepeatFreq('none');
     setAutoPost(false);
-    setKeypadOpen(false);
+    const autoOpenPhoneKeypad =
+      !transaction &&
+      !inline &&
+      typeof window !== 'undefined' &&
+      window.innerWidth < 640 &&
+      window.matchMedia('(pointer: coarse)').matches;
+    setKeypadOpen(autoOpenPhoneKeypad);
     setKeypadFresh(true);
     if (transaction) {
       const isTransfer = Boolean(transaction.transfer_account_id);
@@ -133,11 +212,9 @@ export function TransactionSheet({
         setSplits([]);
       }
     } else {
-      const fallbackAcc = defaultAccountId || openAccounts[0]?.id || accounts[0]?.id || 0;
-      const otherAcc = openAccounts.find((a) => a.id !== fallbackAcc)?.id || 0;
       setMode('expense');
-      setAccountId(fallbackAcc);
-      setTransferAccountId(otherAcc);
+      setAccountId(fallbackAccountId);
+      setTransferAccountId(fallbackTransferId);
       setDate(getTodayISO());
       setAmountStr('');
       setPayee('');
@@ -152,7 +229,7 @@ export function TransactionSheet({
         { categoryValue: '', amountStr: '', memo: '' },
       ]);
     }
-  }, [opened, transaction, defaultAccountId, openAccounts, accounts]);
+  }, [opened, transaction, fallbackAccountId, fallbackTransferId]);
 
   const handlePayeeChange = (val: string, matched?: PayeeInfo) => {
     setPayee(val);
@@ -292,7 +369,10 @@ export function TransactionSheet({
               : `Scheduled "${payee || mode}" for ${formatDateShort(date)}`
           );
         } else {
-          await api.post('/api/transactions', payload);
+          const createdRes = await api.post<{ transaction?: { id: number } }>('/api/transactions', payload);
+          if (pendingReceipt && createdRes.transaction?.id) {
+            await uploadAttachmentFile(createdRes.transaction.id, pendingReceipt);
+          }
           if (wantsRepeat) {
             const nextOccurrence = advanceDateClient(date, repeatFreq);
             if (nextOccurrence) {
@@ -420,27 +500,52 @@ export function TransactionSheet({
     <>
       <ResponsiveModal
         opened={opened}
+        inline={inline}
         title={transaction ? 'Edit Transaction' : 'New Transaction'}
+        subtitle={
+          transaction?.created_by_name
+            ? `Recorded by ${transaction.created_by_name}`
+            : undefined
+        }
         maxWidthClass="sm:max-w-lg"
         alignTop
         onClose={() => {
           setKeypadOpen(false);
           onClose();
         }}
-        headerRight={
-          <button
-            type="submit"
-            form="tx-sheet-form"
-            disabled={saving}
-            className="px-3 py-1 rounded-lg bg-[#3B5EDA] hover:bg-[#4E6FF0] text-white text-xs font-bold flex items-center gap-1 shadow-xs transition cursor-pointer disabled:opacity-60"
-          >
-            <Check className="w-3.5 h-3.5" />
-            <span>{saving ? 'Saving...' : 'Save'}</span>
-          </button>
+        footer={
+          <div className="space-y-2">
+            {error && (
+              <p role="alert" className="rounded-lg bg-money-danger-soft px-3 py-2 text-xs font-semibold text-money-danger-ink dark:bg-money-danger/10">
+                {error}
+              </p>
+            )}
+            <div className="flex items-center gap-3">
+              {transaction && (
+                <button
+                  type="button"
+                  onClick={handleDelete}
+                  disabled={saving}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-money-danger-ink hover:bg-money-danger-soft dark:hover:bg-money-danger/10 cursor-pointer disabled:opacity-60"
+                >
+                  <Trash2 className="size-4" />
+                  Delete
+                </button>
+              )}
+              <button
+                type="submit"
+                form={formId}
+                disabled={saving}
+                className="min-h-11 flex-1 rounded-xl bg-money-primary px-4 text-sm font-bold text-white shadow-xs hover:bg-money-primary-hover transition cursor-pointer disabled:opacity-60"
+              >
+                {saving ? 'Saving…' : transaction ? 'Save Changes' : 'Add Transaction'}
+              </button>
+            </div>
+          </div>
         }
       >
         <form
-          id="tx-sheet-form"
+          id={formId}
           onSubmit={handleSubmit}
           className={`p-4 sm:p-5 space-y-3.5 ${keypadOpen ? 'pb-60' : ''}`}
         >
@@ -461,10 +566,10 @@ export function TransactionSheet({
                   className={`py-1.5 rounded-lg text-xs font-bold capitalize transition cursor-pointer disabled:opacity-40 ${
                     active
                       ? m === 'income'
-                        ? 'bg-[#1EA85C] text-white shadow-2xs'
+                        ? 'bg-money-positive text-white shadow-2xs'
                         : m === 'expense'
-                          ? 'bg-[#1E2952] dark:bg-[#4E60FF] text-white shadow-2xs'
-                          : 'bg-[#3B5EDA] text-white shadow-2xs'
+                          ? 'bg-money-navy dark:bg-money-primary text-white shadow-2xs'
+                          : 'bg-money-primary text-white shadow-2xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
@@ -474,27 +579,22 @@ export function TransactionSheet({
             })}
           </div>
 
-          {error && (
-            <div className="p-2.5 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-semibold">
-              {error}
-            </div>
-          )}
 
           {/* Hero Amount Bar (opens custom touch calculator keypad on iPad/phone) */}
           <div
             className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition ${
               keypadOpen
-                ? 'border-[#3B5EDA] ring-2 ring-[#3B5EDA]/15 bg-[#EEF2FF]/60 dark:bg-indigo-500/10'
+                ? 'border-money-focus ring-2 ring-money-focus/15 bg-money-accent-soft/60 dark:bg-money-primary/10'
                 : mode === 'income'
-                  ? 'border-emerald-200 dark:border-emerald-500/30 bg-[#D7F5E3]/35 dark:bg-emerald-500/10'
-                  : 'border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/80'
+                  ? 'border-money-positive/25 dark:border-money-positive/30 bg-money-positive-soft/35 dark:bg-money-positive/10'
+                  : 'border-money-line dark:border-slate-700 bg-money-field/80 dark:bg-slate-900/80'
             }`}
           >
             <div className="shrink-0">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-money-muted leading-none">
                 {mode === 'income' ? 'Inflow Amount' : mode === 'transfer' ? 'Transfer Amount' : 'Amount'}
               </div>
-              <div className="text-[11px] text-slate-400 mt-0.5 hidden sm:block">
+              <div className="text-[11px] text-money-muted mt-0.5 hidden sm:block">
                 {shouldUseTouchKeypad() ? 'Tap to enter with keypad' : 'Supports math like 40+4.50'}
               </div>
             </div>
@@ -509,9 +609,9 @@ export function TransactionSheet({
               }}
               className={`xl:hidden flex-1 text-right text-2xl font-extrabold tabular-nums tracking-tight py-0.5 cursor-pointer select-none touch-manipulation ${
                 mode === 'income'
-                  ? 'text-[#116A36] dark:text-emerald-400'
+                  ? 'text-money-positive-ink'
                   : absAmountCents === 0
-                    ? 'text-slate-400'
+                    ? 'text-money-muted'
                     : 'text-slate-900 dark:text-white'
               }`}
             >
@@ -520,27 +620,30 @@ export function TransactionSheet({
             </button>
 
             {/* Desktop direct keyboard input */}
-            <div className="hidden xl:flex items-center justify-end flex-1 gap-1">
+            <div className="hidden min-w-0 flex-1 items-center justify-end gap-1 xl:flex">
               <span
-                className={`text-xl font-extrabold ${
+                aria-hidden="true"
+                className={`shrink-0 whitespace-nowrap text-xl font-extrabold ${
                   mode === 'income'
-                    ? 'text-[#116A36] dark:text-emerald-400'
-                    : 'text-slate-400'
+                    ? 'text-money-positive-ink'
+                    : 'text-money-muted'
                 }`}
               >
                 {mode === 'income' ? '+$' : mode === 'expense' ? '−$' : '$'}
               </span>
               <input
-                autoFocus={!transaction}
+                autoFocus={!transaction && !inline && typeof window !== 'undefined' && window.innerWidth >= 1280}
                 type="text"
                 inputMode="decimal"
+                aria-label="Amount"
+                style={{ width: `${Math.max(4, amountStr.length)}ch` }}
                 placeholder="0.00"
                 value={amountStr}
                 onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => setAmountStr(e.target.value)}
-                className={`w-36 bg-transparent text-right text-2xl font-extrabold tabular-nums outline-none ${
+                className={`min-w-0 max-w-full bg-transparent text-right text-2xl font-extrabold tabular-nums outline-none ${
                   mode === 'income'
-                    ? 'text-[#116A36] dark:text-emerald-400'
+                    ? 'text-money-positive-ink'
                     : 'text-slate-900 dark:text-white'
                 }`}
               />
@@ -550,14 +653,14 @@ export function TransactionSheet({
           {/* Account & Date Row (with min-w-0 to prevent iPadOS date input overflow) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="min-w-0">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
                 {mode === 'transfer' ? 'From Account' : 'Account'}
               </label>
               <select
                 value={accountId}
                 onFocus={() => setKeypadOpen(false)}
                 onChange={(e) => setAccountId(Number(e.target.value))}
-                className="w-full min-w-0 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+                className="w-full min-w-0 px-3 py-2 rounded-lg bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-sm outline-none focus:border-money-focus"
               >
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -569,7 +672,7 @@ export function TransactionSheet({
 
             <div className="min-w-0">
               <div className="flex items-center justify-between gap-1 mb-1">
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted">
                   Date
                 </label>
                 <div className="flex items-center gap-1">
@@ -578,8 +681,8 @@ export function TransactionSheet({
                     onClick={() => setDate(todayISO)}
                     className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition cursor-pointer ${
                       date === todayISO
-                        ? 'bg-[#EEF2FF] text-[#3B5EDA] dark:bg-indigo-500/20 dark:text-[#8CA4FF]'
-                        : 'text-slate-400 hover:text-slate-600'
+                        ? 'bg-money-accent-soft text-money-accent dark:bg-money-primary/20'
+                        : 'text-money-muted hover:text-slate-600'
                     }`}
                   >
                     Today
@@ -589,8 +692,8 @@ export function TransactionSheet({
                     onClick={() => setDate(yesterdayISO)}
                     className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition cursor-pointer ${
                       date === yesterdayISO
-                        ? 'bg-[#EEF2FF] text-[#3B5EDA] dark:bg-indigo-500/20 dark:text-[#8CA4FF]'
-                        : 'text-slate-400 hover:text-slate-600'
+                        ? 'bg-money-accent-soft text-money-accent dark:bg-money-primary/20'
+                        : 'text-money-muted hover:text-slate-600'
                     }`}
                   >
                     Yesterday
@@ -602,21 +705,21 @@ export function TransactionSheet({
                 value={date}
                 onFocus={() => setKeypadOpen(false)}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full min-w-0 max-w-full appearance-none px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+                className="w-full min-w-0 max-w-full appearance-none px-3 py-2 rounded-lg bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-sm outline-none focus:border-money-focus"
               />
             </div>
           </div>
 
           {mode === 'transfer' && (
             <div className="min-w-0">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
                 To Account
               </label>
               <select
                 value={transferAccountId}
                 onFocus={() => setKeypadOpen(false)}
                 onChange={(e) => setTransferAccountId(Number(e.target.value))}
-                className="w-full min-w-0 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+                className="w-full min-w-0 px-3 py-2 rounded-lg bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-sm outline-none focus:border-money-focus"
               >
                 <option value={0}>Select account...</option>
                 {accounts
@@ -634,7 +737,7 @@ export function TransactionSheet({
           {mode !== 'transfer' && (
             <div onFocus={() => setKeypadOpen(false)}>
               <div className="flex items-center justify-between mb-1">
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted">
                   Payee
                 </label>
                 {mode === 'income' && (
@@ -643,8 +746,8 @@ export function TransactionSheet({
                     onClick={handleToggleSplit}
                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
                       isSplit
-                        ? 'bg-[#3B5EDA] text-white'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-[#3B5EDA]'
+                        ? 'bg-money-primary text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-money-accent'
                     }`}
                   >
                     <Split className="w-3 h-3" />
@@ -665,7 +768,7 @@ export function TransactionSheet({
           {((mode === 'expense') || transferNeedsCategory) && (
             <div onFocus={() => setKeypadOpen(false)}>
               <div className="flex items-center justify-between mb-1">
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted">
                   Category
                 </label>
                 {mode === 'expense' && (
@@ -674,8 +777,8 @@ export function TransactionSheet({
                     onClick={handleToggleSplit}
                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
                       isSplit
-                        ? 'bg-[#3B5EDA] text-white'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-[#3B5EDA]'
+                        ? 'bg-money-primary text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-money-accent'
                     }`}
                   >
                     <Split className="w-3 h-3" />
@@ -701,24 +804,27 @@ export function TransactionSheet({
 
         {/* Split Lines Editor */}
         {isSplit && mode !== 'transfer' && (
-          <div className="space-y-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+          <div className="space-y-2.5 p-3 rounded-xl bg-money-field dark:bg-slate-900/60 border border-money-line dark:border-slate-800">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-money-muted">
                 Split Lines
               </span>
               <span
                 className={`text-xs font-bold tabular-nums ${
-                  splitRemaining === 0 ? 'text-[#116A36] dark:text-emerald-400' : 'text-amber-600'
+                  splitRemaining === 0 ? 'text-money-positive-ink' : 'text-money-caution-ink'
                 }`}
               >
                 Remaining: {formatCurrency(splitRemaining)}
               </span>
             </div>
 
-            {splits.map((line, idx) => (
+            {splits.map((line, idx) => {
+              const lineCents = Math.max(0, evaluateCurrencyExpression(line.amountStr));
+              const fillRemainingCents = Math.max(0, splitRemaining + lineCents);
+              return (
               <div
                 key={idx}
-                className="p-2.5 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 space-y-2"
+                className="p-2.5 rounded-lg bg-money-paper border border-money-line space-y-2"
               >
                 <div className="flex items-center gap-2">
                   <CategoryCombobox
@@ -737,23 +843,36 @@ export function TransactionSheet({
                     incomeLabel="Income"
                     placeholder="Select category..."
                   />
-                  <input
-                    type="text"
-                    inputMode="decimal"
+                  <TouchCurrencyField
+                    title={`Split Line ${idx + 1}`}
+                    subtitle={`Remaining to split: ${formatCurrency(splitRemaining)}`}
+                    align="right"
                     placeholder="0.00"
-                    className="w-24 text-xs text-right tabular-nums bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md px-2 py-1.5 outline-none"
                     value={line.amountStr}
-                    onChange={(e) => {
+                    onOpen={() => setKeypadOpen(false)}
+                    quickActions={
+                      fillRemainingCents > 0 && fillRemainingCents !== lineCents
+                        ? [
+                            {
+                              label: `Remaining (${formatCurrency(fillRemainingCents)})`,
+                              cents: fillRemainingCents,
+                              tone: 'indigo',
+                            },
+                          ]
+                        : []
+                    }
+                    onChange={(val) => {
                       const next = [...splits];
-                      next[idx] = { ...next[idx], amountStr: e.target.value };
+                      next[idx] = { ...next[idx], amountStr: val };
                       setSplits(next);
                     }}
+                    className="w-24 min-h-[32px] text-xs font-semibold bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 rounded-md px-2 py-1.5"
                   />
                   {splits.length > 2 && (
                     <button
                       type="button"
                       onClick={() => setSplits(splits.filter((_, i) => i !== idx))}
-                      className="p-1 text-slate-400 hover:text-red-500 cursor-pointer"
+                      className="p-1 text-money-muted hover:text-money-danger-ink cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -762,7 +881,7 @@ export function TransactionSheet({
                 <input
                   type="text"
                   placeholder="Line memo (optional)"
-                  className="w-full text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md px-2 py-1 outline-none"
+                  className="w-full text-xs bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 rounded-md px-2 py-1 outline-none"
                   value={line.memo}
                   onChange={(e) => {
                     const next = [...splits];
@@ -771,12 +890,13 @@ export function TransactionSheet({
                   }}
                 />
               </div>
-            ))}
+              );
+            })}
 
             <button
               type="button"
               onClick={() => setSplits([...splits, { categoryValue: '', amountStr: '', memo: '' }])}
-              className="w-full py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-600 text-xs font-semibold text-[#3B5EDA] dark:text-[#7A94FF] flex items-center justify-center gap-1 hover:bg-white dark:hover:bg-slate-800 cursor-pointer"
+              className="w-full py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-600 text-xs font-semibold text-money-accent flex items-center justify-center gap-1 hover:bg-money-paper dark:hover:bg-slate-800 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" /> Add Split Line
             </button>
@@ -785,17 +905,17 @@ export function TransactionSheet({
 
         {/* Schedule / Repeat Controls (New Transaction only, non-split) */}
         {!transaction && !isSplit && (
-          <div className="rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3 space-y-2.5">
+          <div className="rounded-xl bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-3">
               <label className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 shrink-0">
-                <CalendarClock className="w-3.5 h-3.5 text-[#3B5EDA]" />
+                <CalendarClock className="w-3.5 h-3.5 text-money-accent" />
                 Repeat
               </label>
               <select
                 value={repeatFreq}
                 onFocus={() => setKeypadOpen(false)}
                 onChange={(e) => setRepeatFreq(e.target.value as 'none' | ScheduledFrequency)}
-                className="flex-1 max-w-[230px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#161B26] border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none focus:border-[#3B5EDA]"
+                className="flex-1 max-w-[230px] px-2.5 py-1.5 rounded-lg bg-money-paper border border-money-line text-xs font-semibold outline-none focus:border-money-focus"
               >
                 <option value="none">Never (One-time)</option>
                 {FREQUENCY_OPTIONS.filter((f) => f.value !== 'once').map((f) => (
@@ -808,14 +928,14 @@ export function TransactionSheet({
 
             {(date > todayISO || repeatFreq !== 'none') && (
               <>
-                <div className="text-[11px] text-[#3B5EDA] dark:text-[#8CA4FF] font-medium">
+                <div className="text-[11px] text-money-accent font-medium">
                   {date > todayISO && repeatFreq === 'none'
                     ? `Future date — will save as a scheduled transaction for ${formatDateShort(date)}.`
                     : date > todayISO && repeatFreq !== 'none'
                       ? `Will save as a ${formatFrequency(repeatFreq, true).toLowerCase()} scheduled transaction starting ${formatDateShort(date)}.`
                       : `Enters now and schedules the next ${formatFrequency(repeatFreq as ScheduledFrequency, true).toLowerCase()} occurrence automatically.`}
                 </div>
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-money-line/70 dark:border-slate-800">
                   <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
                     Auto-enter on due date
                   </span>
@@ -825,7 +945,7 @@ export function TransactionSheet({
                     aria-checked={autoPost}
                     onClick={() => setAutoPost((v) => !v)}
                     className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                      autoPost ? 'bg-[#3B5EDA]' : 'bg-slate-200 dark:bg-slate-700'
+                      autoPost ? 'bg-money-primary' : 'bg-slate-200 dark:bg-slate-700'
                     }`}
                   >
                     <span
@@ -843,7 +963,7 @@ export function TransactionSheet({
         {/* Memo & 1-Tap Cleared Status */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
           <div className="min-w-0">
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
               Memo
             </label>
             <input
@@ -852,15 +972,15 @@ export function TransactionSheet({
               value={memo}
               onFocus={() => setKeypadOpen(false)}
               onChange={(e) => setMemo(e.target.value)}
-              className="w-full min-w-0 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+              className="w-full min-w-0 px-3 py-2 rounded-lg bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-sm outline-none focus:border-money-focus"
             />
           </div>
           <div className="min-w-0">
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
               Status
             </label>
             {status === 'reconciled' ? (
-              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#D7F5E3]/60 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-xs font-bold text-[#116A36] dark:text-emerald-300">
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-money-positive-soft/60 dark:bg-money-positive/15 border border-money-positive/25 dark:border-money-positive/30 text-xs font-bold text-money-positive-ink">
                 <span className="flex items-center gap-1.5">
                   <Lock className="w-3.5 h-3.5" /> Reconciled
                 </span>
@@ -873,14 +993,14 @@ export function TransactionSheet({
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700">
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-money-line/80 dark:border-slate-700">
                 <button
                   type="button"
                   onClick={() => setStatus('uncleared')}
                   className={`py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
                     status === 'uncleared'
-                      ? 'bg-white dark:bg-[#181D2B] text-slate-800 dark:text-white shadow-2xs'
-                      : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
+                      ? 'bg-money-elevated text-money-ink shadow-2xs'
+                      : 'text-money-muted hover:text-money-ink'
                   }`}
                 >
                   Uncleared
@@ -890,8 +1010,8 @@ export function TransactionSheet({
                   onClick={() => setStatus('cleared')}
                   className={`py-1.5 rounded-md text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
                     status === 'cleared'
-                      ? 'bg-[#1EA85C] text-white shadow-2xs'
-                      : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
+                      ? 'bg-money-positive text-white shadow-2xs'
+                      : 'text-money-muted hover:text-slate-700 dark:text-slate-400'
                   }`}
                 >
                   <Check className="w-3 h-3" />
@@ -902,9 +1022,79 @@ export function TransactionSheet({
           </div>
         </div>
 
+        {/* Receipt & Document Attachments */}
+        <div className="rounded-xl bg-money-field/80 dark:bg-slate-900/70 border border-money-line dark:border-slate-800 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-money-muted flex items-center gap-1.5">
+              <Paperclip className="w-3.5 h-3.5 text-money-accent" />
+              Receipts &amp; Attachments
+            </span>
+            <label className="px-2.5 py-1 rounded-lg bg-money-paper dark:bg-slate-800 border border-money-line dark:border-slate-700 hover:border-money-focus text-xs font-bold text-money-accent flex items-center gap-1 transition cursor-pointer">
+              <Plus className="w-3 h-3" />
+              <span>{uploadingReceipt ? 'Uploading...' : 'Attach'}</span>
+              <input
+                type="file"
+                accept="image/*,application/pdf"
+                disabled={uploadingReceipt}
+                onChange={handleSelectAttachment}
+                className="hidden"
+              />
+            </label>
+          </div>
+
+          {pendingReceipt && !transaction && (
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-money-paper border border-money-line text-xs">
+              <span className="flex items-center gap-1.5 min-w-0 truncate font-medium">
+                <FileText className="w-3.5 h-3.5 text-money-accent shrink-0" />
+                <span className="truncate">{pendingReceipt.name}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setPendingReceipt(null)}
+                className="text-money-muted hover:text-money-danger-ink text-[11px] font-semibold cursor-pointer"
+              >
+                Remove
+              </button>
+            </div>
+          )}
+
+          {attachments.length > 0 && (
+            <div className="space-y-1.5">
+              {attachments.map((att) => (
+                <div
+                  key={att.id}
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-money-paper border border-money-line text-xs"
+                >
+                  <a
+                    href={`/api/attachments/${att.id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-1.5 min-w-0 flex-1 font-semibold text-money-accent hover:underline"
+                  >
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{att.original_name}</span>
+                    <ExternalLink className="w-3 h-3 shrink-0 opacity-75" />
+                  </a>
+                  <span className="text-[10px] text-money-muted tabular-nums shrink-0">
+                    {Math.max(1, Math.round(att.size_bytes / 1024))} KB
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteAttachment(att)}
+                    className="p-1 rounded text-money-muted hover:text-money-danger-ink cursor-pointer"
+                    title="Delete attachment"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         {/* Color Flag Picker */}
         <div className="flex items-center justify-between gap-2 pt-0.5">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-money-muted flex items-center gap-1">
             <Flag className="w-3 h-3" /> Flag
           </span>
           <div className="flex items-center gap-2">
@@ -914,7 +1104,7 @@ export function TransactionSheet({
               className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer ${
                 flag === null
                   ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+                  : 'bg-slate-100 dark:bg-slate-800 text-money-muted'
               }`}
             >
               None
@@ -926,46 +1116,10 @@ export function TransactionSheet({
                 title={f.label}
                 onClick={() => setFlag(f.id)}
                 className={`h-6 w-6 rounded-full ${f.dotClass} transition cursor-pointer touch-manipulation ${
-                  flag === f.id ? 'ring-2 ring-offset-2 ring-[#3B5EDA] scale-110' : 'opacity-75 hover:opacity-100'
+                  flag === f.id ? 'ring-2 ring-offset-2 ring-money-focus scale-110' : 'opacity-75 hover:opacity-100'
                 }`}
               />
             ))}
-          </div>
-        </div>
-
-        {/* Footer Buttons */}
-        <div className="flex items-center justify-between pt-2.5 border-t border-slate-100 dark:border-slate-800">
-          {transaction ? (
-            <button
-              type="button"
-              onClick={handleDelete}
-              disabled={saving}
-              className="px-3 py-2 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-500/10 flex items-center gap-1.5 cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Delete
-            </button>
-          ) : (
-            <span />
-          )}
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setKeypadOpen(false);
-                onClose();
-              }}
-              className="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-4 py-2 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-60"
-            >
-              {saving ? 'Saving...' : transaction ? 'Save Changes' : 'Add Transaction'}
-            </button>
           </div>
         </div>
         </form>

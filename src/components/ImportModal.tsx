@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Upload, CheckCircle2, AlertCircle, FileSpreadsheet } from 'lucide-react';
+import React, { useEffect, useEffectEvent, useState } from 'react';
+import { Upload, CheckCircle2, AlertCircle, FileSpreadsheet, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
 import { formatCurrency, formatDateShort, parseCurrencyToCents } from '../lib/format';
 import type { Account, CategoryGroup } from '../lib/types';
@@ -9,6 +9,7 @@ import { useUndo } from '../context/UndoContext';
 
 interface ImportModalProps {
   opened: boolean;
+  initialFile?: File;
   defaultAccountId?: number | null;
   accounts: Account[];
   categoryGroups: CategoryGroup[];
@@ -24,6 +25,8 @@ interface ParsedRow {
 }
 
 interface PreviewItem extends ParsedRow {
+  original_payee?: string;
+  matched_rule_id?: number | null;
   selected: boolean;
   is_duplicate: boolean;
   categoryVal: string; // '' | 'income' | '<catId>'
@@ -119,6 +122,7 @@ function parseOfx(text: string): ParsedRow[] {
 
 export function ImportModal({
   opened,
+  initialFile,
   defaultAccountId,
   accounts,
   categoryGroups,
@@ -147,24 +151,36 @@ export function ImportModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const initialAccountId = defaultAccountId || accounts.find((a) => a.closed === 0)?.id || accounts[0]?.id || 0;
   useEffect(() => {
     if (opened) {
       setStep('upload');
-      setAccountId(defaultAccountId || accounts.find((a) => a.closed === 0)?.id || accounts[0]?.id || 0);
+      setAccountId(initialAccountId);
       setFileName('');
       setCsvHeaders([]);
       setCsvRows([]);
       setPreviewItems([]);
+      setRawParsedRows([]);
+      setQuickRule(null);
       setError('');
       setFlipSign(false);
     }
-  }, [opened, defaultAccountId, accounts]);
+  }, [opened, initialAccountId]);
+
+  const [rawParsedRows, setRawParsedRows] = useState<ParsedRow[]>([]);
+  const [quickRule, setQuickRule] = useState<{
+    pattern: string;
+    renameTo: string;
+    categoryVal: string;
+    saving: boolean;
+  } | null>(null);
 
   const runPreview = async (parsed: ParsedRow[], targetAccountId: number) => {
     if (parsed.length === 0) {
       setError('No valid transactions with dates and non-zero amounts were found.');
       return;
     }
+    setRawParsedRows(parsed);
     setLoading(true);
     setError('');
     try {
@@ -172,6 +188,8 @@ export function ImportModal({
         items: Array<{
           date: string;
           payee: string;
+          original_payee?: string;
+          matched_rule_id?: number | null;
           amount: number;
           memo?: string;
           is_duplicate: boolean;
@@ -187,6 +205,8 @@ export function ImportModal({
         res.items.map((item) => ({
           date: item.date,
           payee: item.payee,
+          original_payee: item.original_payee,
+          matched_rule_id: item.matched_rule_id,
           amount: item.amount,
           memo: item.memo || '',
           is_duplicate: item.is_duplicate,
@@ -206,13 +226,42 @@ export function ImportModal({
     }
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleSaveQuickRule = async () => {
+    if (!quickRule || !quickRule.pattern.trim() || !quickRule.renameTo.trim()) return;
+    setQuickRule((r) => (r ? { ...r, saving: true } : null));
+    try {
+      await api.post('/api/payee-rules', {
+        match_type: 'contains',
+        pattern: quickRule.pattern.trim(),
+        rename_to: quickRule.renameTo.trim(),
+        is_income: quickRule.categoryVal === 'income',
+        category_id:
+          quickRule.categoryVal && quickRule.categoryVal !== 'income'
+            ? Number(quickRule.categoryVal)
+            : null,
+      });
+      showToast(`Saved import rule → "${quickRule.renameTo.trim()}"`);
+      setQuickRule(null);
+      if (rawParsedRows.length > 0) {
+        await runPreview(rawParsedRows, accountId);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save rule');
+      setQuickRule((r) => (r ? { ...r, saving: false } : null));
+    }
+  };
+
+  const readFile = async (file: File, targetAccountId: number) => {
     setError('');
     setFileName(file.name);
 
-    const text = await file.text();
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      setError('Could not read this file. Choose it again to retry.');
+      return;
+    }
     const lower = file.name.toLowerCase();
 
     if (lower.endsWith('.ofx') || lower.endsWith('.qfx') || /<STMTTRN>/i.test(text)) {
@@ -221,7 +270,7 @@ export function ImportModal({
         setError('Could not find any transactions in this OFX/QFX file.');
         return;
       }
-      await runPreview(parsed, accountId);
+      await runPreview(parsed, targetAccountId);
       return;
     }
 
@@ -264,6 +313,14 @@ export function ImportModal({
 
     setStep('map');
   };
+
+  const readDroppedFile = useEffectEvent((file: File) => {
+    void readFile(file, initialAccountId);
+  });
+
+  useEffect(() => {
+    if (opened && initialFile) readDroppedFile(initialFile);
+  }, [opened, initialFile]);
 
   const handleBuildCsvPreview = async () => {
     const parsed: ParsedRow[] = [];
@@ -339,7 +396,7 @@ export function ImportModal({
     >
       <div className="p-5 space-y-4">
         {error && (
-          <div className="p-3 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-semibold flex items-center gap-2">
+          <div className="p-3 rounded-lg bg-money-danger/10 text-money-danger-ink text-xs font-semibold flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             {error}
           </div>
@@ -348,14 +405,14 @@ export function ImportModal({
         {/* Target Account Selector */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex-1 min-w-[200px]">
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
               Import Into Account
             </label>
             <select
               value={accountId}
               onChange={(e) => setAccountId(Number(e.target.value))}
               disabled={step === 'preview'}
-              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA] disabled:opacity-60"
+              className="w-full px-3 py-2 rounded-lg bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-sm outline-none focus:border-money-focus disabled:opacity-60"
             >
               {accounts.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -365,8 +422,8 @@ export function ImportModal({
             </select>
           </div>
           {fileName && (
-            <div className="text-xs text-slate-500 flex items-center gap-1.5 pt-4">
-              <FileSpreadsheet className="w-4 h-4 text-[#3B5EDA]" />
+            <div className="text-xs text-money-muted flex items-center gap-1.5 pt-4">
+              <FileSpreadsheet className="w-4 h-4 text-money-accent" />
               <span className="font-medium truncate max-w-[200px]">{fileName}</span>
             </div>
           )}
@@ -374,18 +431,21 @@ export function ImportModal({
 
         {/* Step 1: Upload */}
         {step === 'upload' && (
-          <label className="block border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-[#3B5EDA] rounded-2xl p-8 text-center cursor-pointer transition bg-slate-50/70 dark:bg-slate-900/40">
-            <Upload className="w-8 h-8 text-[#3B5EDA] mx-auto mb-2" />
+          <label className="block border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-money-focus rounded-2xl p-8 text-center cursor-pointer transition bg-money-field/70 dark:bg-slate-900/40">
+            <Upload className="w-8 h-8 text-money-accent mx-auto mb-2" />
             <div className="text-sm font-bold text-slate-800 dark:text-slate-100">
               Choose a CSV, OFX, or QFX file
             </div>
-            <div className="text-xs text-slate-500 mt-1">
+            <div className="text-xs text-money-muted mt-1">
               Export from Chase, Amex, Capital One, Bank of America, YNAB, etc.
             </div>
             <input
               type="file"
               accept=".csv,.ofx,.qfx,.txt"
-              onChange={handleFileChange}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void readFile(file, accountId);
+              }}
               className="hidden"
             />
           </label>
@@ -396,13 +456,13 @@ export function ImportModal({
           <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
                   Date Column
                 </label>
                 <select
                   value={dateCol}
                   onChange={(e) => setDateCol(Number(e.target.value))}
-                  className="w-full px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                  className="w-full px-2.5 py-2 rounded-lg bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-xs"
                 >
                   {csvHeaders.map((h, i) => (
                     <option key={i} value={i}>
@@ -412,13 +472,13 @@ export function ImportModal({
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
                   Payee / Description
                 </label>
                 <select
                   value={payeeCol}
                   onChange={(e) => setPayeeCol(Number(e.target.value))}
-                  className="w-full px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                  className="w-full px-2.5 py-2 rounded-lg bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-xs"
                 >
                   {csvHeaders.map((h, i) => (
                     <option key={i} value={i}>
@@ -428,13 +488,13 @@ export function ImportModal({
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
                   Memo (Optional)
                 </label>
                 <select
                   value={memoCol}
                   onChange={(e) => setMemoCol(Number(e.target.value))}
-                  className="w-full px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                  className="w-full px-2.5 py-2 rounded-lg bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-xs"
                 >
                   <option value={-1}>None</option>
                   {csvHeaders.map((h, i) => (
@@ -446,14 +506,14 @@ export function ImportModal({
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="p-3.5 rounded-xl bg-money-field dark:bg-slate-900/60 border border-money-line dark:border-slate-800 space-y-3">
               <div className="flex items-center gap-3 text-xs font-semibold">
                 <label className="flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="radio"
                     checked={amountMode === 'single'}
                     onChange={() => setAmountMode('single')}
-                    className="accent-[#3B5EDA]"
+                    className="accent-money-focus"
                   />
                   Single Amount Column
                 </label>
@@ -462,7 +522,7 @@ export function ImportModal({
                     type="radio"
                     checked={amountMode === 'split'}
                     onChange={() => setAmountMode('split')}
-                    className="accent-[#3B5EDA]"
+                    className="accent-money-focus"
                   />
                   Separate Outflow & Inflow Columns
                 </label>
@@ -473,7 +533,7 @@ export function ImportModal({
                   <select
                     value={amountCol}
                     onChange={(e) => setAmountCol(Number(e.target.value))}
-                    className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                    className="px-2.5 py-1.5 rounded-lg bg-money-paper dark:bg-slate-900 border border-money-line dark:border-slate-700 text-xs"
                   >
                     {csvHeaders.map((h, i) => (
                       <option key={i} value={i}>
@@ -486,7 +546,7 @@ export function ImportModal({
                       type="checkbox"
                       checked={flipSign}
                       onChange={(e) => setFlipSign(e.target.checked)}
-                      className="accent-[#3B5EDA]"
+                      className="accent-money-focus"
                     />
                     Flip signs (check if card charges are positive numbers)
                   </label>
@@ -494,11 +554,11 @@ export function ImportModal({
               ) : (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-500 mb-1">Outflow / Debit</label>
+                    <label className="block text-[11px] font-bold text-money-muted mb-1">Outflow / Debit</label>
                     <select
                       value={outflowCol}
                       onChange={(e) => setOutflowCol(Number(e.target.value))}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-money-paper dark:bg-slate-900 border border-money-line dark:border-slate-700 text-xs"
                     >
                       <option value={-1}>None</option>
                       {csvHeaders.map((h, i) => (
@@ -509,11 +569,11 @@ export function ImportModal({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-500 mb-1">Inflow / Credit</label>
+                    <label className="block text-[11px] font-bold text-money-muted mb-1">Inflow / Credit</label>
                     <select
                       value={inflowCol}
                       onChange={(e) => setInflowCol(Number(e.target.value))}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-money-paper dark:bg-slate-900 border border-money-line dark:border-slate-700 text-xs"
                     >
                       <option value={-1}>None</option>
                       {csvHeaders.map((h, i) => (
@@ -531,7 +591,7 @@ export function ImportModal({
               <button
                 type="button"
                 onClick={() => setStep('upload')}
-                className="px-3 py-2 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="px-3 py-2 rounded-lg text-xs font-semibold text-money-muted hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 ← Back
               </button>
@@ -539,7 +599,7 @@ export function ImportModal({
                 type="button"
                 disabled={loading}
                 onClick={handleBuildCsvPreview}
-                className="px-4 py-2 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                className="px-4 py-2 rounded-lg bg-money-primary hover:bg-money-primary-hover text-white text-xs font-bold cursor-pointer disabled:opacity-60"
               >
                 {loading ? 'Checking duplicates...' : `Preview ${csvRows.length} Rows →`}
               </button>
@@ -556,7 +616,7 @@ export function ImportModal({
                   {selectedCount} of {previewItems.length} selected
                 </span>
                 {dupCount > 0 && (
-                  <span className="px-2 py-0.5 rounded-full bg-[#FEF0C7] text-[#9A5B04] dark:bg-amber-500/20 dark:text-amber-300 font-semibold">
+                  <span className="px-2 py-0.5 rounded-full bg-money-caution-soft text-money-caution-ink dark:bg-money-caution/20 font-semibold">
                     {dupCount} likely duplicate{dupCount === 1 ? '' : 's'} skipped
                   </span>
                 )}
@@ -567,18 +627,87 @@ export function ImportModal({
                   type="checkbox"
                   checked={markCleared}
                   onChange={(e) => setMarkCleared(e.target.checked)}
-                  className="accent-[#3B5EDA]"
+                  className="accent-money-focus"
                 />
                 Mark imported as Cleared
               </label>
             </div>
 
-            <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+            {quickRule && (
+              <div className="p-3 rounded-xl bg-money-accent-soft/75 dark:bg-money-primary/15 border border-money-focus/35 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-money-accent flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Auto-Clean Rule (applies to all matching rows now &amp; future imports)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setQuickRule(null)}
+                    className="text-money-muted hover:text-slate-800 font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-money-muted mb-0.5">
+                      When bank text contains
+                    </label>
+                    <input
+                      type="text"
+                      value={quickRule.pattern}
+                      onChange={(e) => setQuickRule({ ...quickRule, pattern: e.target.value })}
+                      placeholder="e.g. AMZN"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-money-paper dark:bg-slate-900 border border-money-line dark:border-slate-700 text-xs outline-none focus:border-money-focus"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-money-muted mb-0.5">
+                      Rename Payee To
+                    </label>
+                    <input
+                      type="text"
+                      value={quickRule.renameTo}
+                      onChange={(e) => setQuickRule({ ...quickRule, renameTo: e.target.value })}
+                      placeholder="e.g. Amazon"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-money-paper dark:bg-slate-900 border border-money-line dark:border-slate-700 text-xs outline-none focus:border-money-focus"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-money-muted mb-0.5">
+                      Auto-Categorize As
+                    </label>
+                    <CategoryCombobox
+                      size="xs"
+                      value={quickRule.categoryVal}
+                      onChange={(val) => setQuickRule({ ...quickRule, categoryVal: val })}
+                      categoryGroups={categoryGroups}
+                      includeUncategorized
+                      uncategorizedLabel="Keep uncategorized"
+                      includeIncome
+                      incomeLabel="Income"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={quickRule.saving || !quickRule.pattern.trim() || !quickRule.renameTo.trim()}
+                    onClick={handleSaveQuickRule}
+                    className="px-3 py-1.5 rounded-lg bg-money-primary hover:bg-money-primary-hover text-white font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {quickRule.saving ? 'Applying...' : 'Save Rule & Re-scan Preview'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="max-h-72 overflow-y-auto rounded-xl border border-money-line dark:border-slate-700 divide-y divide-money-divider dark:divide-slate-800 text-xs">
               {previewItems.map((item, idx) => (
                 <div
                   key={idx}
                   className={`px-3 py-2 flex items-center gap-2.5 ${
-                    !item.selected ? 'opacity-50 bg-slate-50/70 dark:bg-slate-900/40' : ''
+                    !item.selected ? 'opacity-50 bg-money-field/70 dark:bg-slate-900/40' : ''
                   }`}
                 >
                   <input
@@ -589,21 +718,55 @@ export function ImportModal({
                       next[idx] = { ...next[idx], selected: e.target.checked };
                       setPreviewItems(next);
                     }}
-                    className="accent-[#3B5EDA] cursor-pointer shrink-0"
+                    className="accent-money-focus cursor-pointer shrink-0"
                   />
-                  <span className="tabular-nums text-slate-500 w-14 shrink-0">
+                  <span className="tabular-nums text-money-muted w-14 shrink-0">
                     {formatDateShort(item.date)}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="font-semibold truncate flex items-center gap-1.5">
-                      <span>{item.payee}</span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <input
+                        type="text"
+                        value={item.payee}
+                        onChange={(e) => {
+                          const next = [...previewItems];
+                          next[idx] = { ...next[idx], payee: e.target.value };
+                          setPreviewItems(next);
+                        }}
+                        className="min-w-0 flex-1 bg-transparent font-semibold text-slate-900 dark:text-slate-100 rounded px-1 -ml-1 hover:bg-money-field focus:bg-money-paper focus:ring-1 focus:ring-money-focus outline-none truncate"
+                      />
+                      {item.matched_rule_id && (
+                        <span
+                          title={item.original_payee ? `Cleaned from: ${item.original_payee}` : 'Matched import rule'}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-money-accent-soft text-money-accent text-[10px] font-bold shrink-0"
+                        >
+                          <Sparkles className="w-2.5 h-2.5" /> Cleaned
+                        </span>
+                      )}
+                      {!item.matched_rule_id && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setQuickRule({
+                              pattern: (item.original_payee || item.payee).slice(0, 24).trim(),
+                              renameTo: item.payee,
+                              categoryVal: item.categoryVal,
+                              saving: false,
+                            })
+                          }
+                          title="Create an auto-clean rule from this bank row"
+                          className="px-1.5 py-0.2 rounded bg-money-inset hover:bg-money-accent-soft text-money-muted hover:text-money-accent text-[10px] font-bold shrink-0 cursor-pointer transition"
+                        >
+                          + Rule
+                        </button>
+                      )}
                       {item.is_duplicate && (
-                        <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
+                        <span className="px-1.5 py-0.2 rounded bg-money-caution/20 text-money-caution-ink text-[10px] font-bold shrink-0">
                           Duplicate
                         </span>
                       )}
                     </div>
-                    {item.memo && <div className="text-[11px] text-slate-400 truncate">{item.memo}</div>}
+                    {item.memo && <div className="text-[11px] text-money-muted truncate">{item.memo}</div>}
                   </div>
                   <CategoryCombobox
                     className="w-40 shrink-0"
@@ -623,7 +786,7 @@ export function ImportModal({
                   />
                   <span
                     className={`w-20 text-right font-bold tabular-nums shrink-0 ${
-                      item.amount > 0 ? 'text-[#116A36] dark:text-emerald-400' : ''
+                      item.amount > 0 ? 'text-money-positive-ink' : ''
                     }`}
                   >
                     {formatCurrency(item.amount, { showSign: item.amount > 0 })}
@@ -636,7 +799,7 @@ export function ImportModal({
               <button
                 type="button"
                 onClick={() => setStep(csvRows.length > 0 ? 'map' : 'upload')}
-                className="px-3 py-2 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="px-3 py-2 rounded-lg text-xs font-semibold text-money-muted hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 ← Back
               </button>
@@ -644,7 +807,7 @@ export function ImportModal({
                 type="button"
                 disabled={loading || selectedCount === 0}
                 onClick={handleCommitImport}
-                className="px-4 py-2 rounded-lg bg-[#1EA85C] hover:bg-[#178F4D] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 rounded-lg bg-money-positive hover:bg-money-positive-hover text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 {loading ? 'Importing...' : `Import ${selectedCount} Transaction${selectedCount === 1 ? '' : 's'}`}

@@ -8,30 +8,33 @@ import { BudgetKeypad } from './BudgetKeypad';
 
 interface ReconcileSheetProps {
   opened: boolean;
+  inline?: boolean;
+  initialClearedBalance?: number;
   account: Account | null;
   onClose: () => void;
   onReconciled: () => void;
 }
 
-export function ReconcileSheet({ opened, account, onClose, onReconciled }: ReconcileSheetProps) {
+export function ReconcileSheet({ opened, inline = false, initialClearedBalance, account, onClose, onReconciled }: ReconcileSheetProps) {
   const [targetInput, setTargetInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [keypadOpen, setKeypadOpen] = useState(false);
   const [keypadFresh, setKeypadFresh] = useState(true);
 
+  const startingBalance = initialClearedBalance ?? account?.cleared_balance;
   useEffect(() => {
     if (!opened) {
       setKeypadOpen(false);
       return;
     }
-    if (account) {
-      setTargetInput(centsToInputString(account.cleared_balance));
+    if (startingBalance !== undefined) {
+      setTargetInput(centsToInputString(startingBalance));
       setError('');
       setKeypadOpen(false);
       setKeypadFresh(true);
     }
-  }, [opened, account]);
+  }, [opened, startingBalance]);
 
   if (!account) return null;
 
@@ -101,6 +104,7 @@ export function ReconcileSheet({ opened, account, onClose, onReconciled }: Recon
     <>
       <ResponsiveModal
         opened={opened}
+        inline={inline}
         title={`Reconcile ${account.name}`}
         maxWidthClass="sm:max-w-md"
         alignTop
@@ -110,22 +114,22 @@ export function ReconcileSheet({ opened, account, onClose, onReconciled }: Recon
         }}
       >
         <div className={`p-5 space-y-4 ${keypadOpen ? 'pb-60' : ''}`}>
-          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+          <div className="sticky top-0 z-10 p-4 rounded-xl bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-800 space-y-2 text-xs">
             <div className="flex justify-between">
-              <span className="text-slate-500">Cleared Balance in Money</span>
+              <span className="text-money-muted">Cleared Balance in Money</span>
               <span className="font-bold tabular-nums">{formatCurrency(account.cleared_balance)}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-500">Uncleared Transactions</span>
+              <span className="text-money-muted">Uncleared Transactions</span>
               <span className="tabular-nums text-slate-600 dark:text-slate-400">
                 {formatCurrency(account.uncleared_balance)}
               </span>
             </div>
-            <div className="flex justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
+            <div className="flex justify-between pt-2 border-t border-money-line dark:border-slate-800">
               <span className="font-semibold text-slate-600 dark:text-slate-300">Difference</span>
               <span
                 className={`font-bold tabular-nums ${
-                  diff === 0 ? 'text-[#116A36] dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
+                  diff === 0 ? 'text-money-positive-ink' : 'text-money-caution-ink'
                 }`}
               >
                 {formatCurrency(diff, { showSign: true })}
@@ -134,7 +138,7 @@ export function ReconcileSheet({ opened, account, onClose, onReconciled }: Recon
           </div>
 
           {error && (
-            <div className="p-3 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-semibold">
+            <div className="p-3 rounded-lg bg-money-danger/10 text-money-danger-ink text-xs font-semibold">
               {error}
             </div>
           )}
@@ -143,45 +147,48 @@ export function ReconcileSheet({ opened, account, onClose, onReconciled }: Recon
           <div
             className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition ${
               keypadOpen
-                ? 'border-[#3B5EDA] ring-2 ring-[#3B5EDA]/15 bg-[#EEF2FF]/60 dark:bg-indigo-500/10'
-                : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900'
+                ? 'border-money-focus ring-2 ring-money-focus/15 bg-money-accent-soft/60 dark:bg-money-primary/10'
+                : 'border-money-line dark:border-slate-700 bg-money-field dark:bg-slate-900'
             }`}
           >
             <div>
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-money-muted leading-none">
                 Bank Cleared Balance
               </div>
-              <div className="text-[11px] text-slate-400 mt-0.5 hidden sm:block">
+              <div className="text-[11px] text-money-muted mt-0.5 hidden sm:block">
                 Tap to match your bank statement
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setKeypadFresh(true);
-                setKeypadOpen(true);
-              }}
-              className="xl:hidden flex-1 text-right text-xl font-extrabold tabular-nums text-slate-900 dark:text-white cursor-pointer select-none touch-manipulation"
-            >
-              {formatCurrency(targetCents)}
-            </button>
+            {!inline && (
+              <button
+                type="button"
+                onClick={() => {
+                  setKeypadFresh(true);
+                  setKeypadOpen(true);
+                }}
+                className="xl:hidden flex-1 text-right text-xl font-extrabold tabular-nums text-slate-900 dark:text-white cursor-pointer select-none touch-manipulation"
+              >
+                {formatCurrency(targetCents)}
+              </button>
+            )}
 
             <input
-              autoFocus
+              autoFocus={inline || (typeof window !== 'undefined' && window.innerWidth >= 1280)}
+              aria-label="Statement balance"
               type="text"
               inputMode="decimal"
               placeholder="0.00"
               value={targetInput}
               onFocus={(e) => e.currentTarget.select()}
               onChange={(e) => setTargetInput(e.target.value)}
-              className="hidden xl:block w-36 bg-transparent text-right text-xl font-extrabold tabular-nums outline-none"
+              className={`w-32 min-w-0 rounded-sm bg-transparent text-right text-xl font-extrabold tabular-nums ${inline ? 'block' : 'hidden xl:block'}`}
             />
           </div>
 
           {diff === 0 ? (
             <div className="space-y-3">
-              <div className="p-3 rounded-xl bg-[#D7F5E3]/60 dark:bg-emerald-500/15 text-[#116A36] dark:text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5">
+              <div className="p-3 rounded-xl bg-money-positive-soft/60 dark:bg-money-positive/15 text-money-positive-ink text-xs font-semibold flex items-center justify-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 Cleared balance matches! Ready to lock as Reconciled.
               </div>
@@ -189,14 +196,14 @@ export function ReconcileSheet({ opened, account, onClose, onReconciled }: Recon
                 type="button"
                 disabled={saving}
                 onClick={() => handleReconcile(false)}
-                className="w-full py-2.5 px-4 rounded-xl bg-[#1EA85C] hover:bg-[#178F4D] text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-60"
+                className="w-full py-2.5 px-4 rounded-xl bg-money-positive hover:bg-money-positive-hover text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-60"
               >
                 {saving ? 'Reconciling...' : 'Finish & Lock Reconciled'}
               </button>
             </div>
           ) : (
             <div className="space-y-2.5">
-              <p className="text-xs text-slate-500 dark:text-slate-400 text-center">
+              <p className="text-xs text-money-muted dark:text-slate-400 text-center">
                 Off by{' '}
                 <span className="font-bold text-slate-800 dark:text-slate-200">
                   {formatCurrency(Math.abs(diff))}
@@ -207,7 +214,7 @@ export function ReconcileSheet({ opened, account, onClose, onReconciled }: Recon
                 type="button"
                 disabled={saving}
                 onClick={() => handleReconcile(true)}
-                className="w-full py-2.5 px-4 rounded-xl bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-60"
+                className="w-full py-2.5 px-4 rounded-xl bg-money-primary hover:bg-money-primary-hover text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-60"
               >
                 {saving
                   ? 'Adjusting...'

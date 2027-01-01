@@ -20,6 +20,50 @@ function isValidMonth(month: string): boolean {
   return /^\d{4}-\d{2}$/.test(month);
 }
 
+type TargetMode = 'monthly_set_aside' | 'monthly_refill' | 'balance_by_date';
+
+function normalizeTargetMode(mode?: string): TargetMode {
+  if (mode === 'monthly_refill' || mode === 'balance_by_date') return mode;
+  return 'monthly_set_aside';
+}
+
+function computeTargetRequirement(
+  targetAmount: number,
+  rawType: string | undefined,
+  targetMonth: string | undefined,
+  currentMonth: string,
+  carryover: number,
+  budgeted: number
+): { monthlyNeeded: number; underfunded: number } {
+  if (!targetAmount || targetAmount <= 0) {
+    return { monthlyNeeded: 0, underfunded: 0 };
+  }
+  const tType = normalizeTargetMode(rawType);
+  if (tType === 'monthly_refill') {
+    const needed = Math.max(0, targetAmount - Math.max(0, carryover));
+    return { monthlyNeeded: needed, underfunded: Math.max(0, needed - budgeted) };
+  }
+  if (tType === 'balance_by_date' && targetMonth && isValidMonth(targetMonth)) {
+    const [cy, cm] = currentMonth.split('-').map(Number);
+    const [ty, tm] = targetMonth.split('-').map(Number);
+    const monthsLeft = Math.max(1, (ty - cy) * 12 + (tm - cm) + 1);
+    const remainingTotal = Math.max(0, targetAmount - Math.max(0, carryover));
+    const needed = Math.ceil(remainingTotal / monthsLeft);
+    return { monthlyNeeded: needed, underfunded: Math.max(0, needed - budgeted) };
+  }
+  return {
+    monthlyNeeded: targetAmount,
+    underfunded: Math.max(0, targetAmount - budgeted),
+  };
+}
+
+function isCcPaymentsEnabled(): boolean {
+  const row = db
+    .prepare("SELECT value FROM app_settings WHERE key = 'cc_payment_envelopes'")
+    .get() as { value: string } | undefined;
+  return row ? row.value === '1' : true;
+}
+
 budgetRoutes.get('/budget', (c) => {
   const month = c.req.query('month') || new Date().toISOString().slice(0, 7);
   if (!isValidMonth(month)) {
@@ -183,6 +227,8 @@ budgetRoutes.get('/budget', (c) => {
     sort_order: number;
     archived: number;
     target_amount: number;
+    target_type: string;
+    target_month: string;
     rollover: number;
     notes: string;
   }>;
@@ -196,6 +242,8 @@ budgetRoutes.get('/budget', (c) => {
     sort_order: number;
     archived: number;
     target_amount: number;
+    target_type: string;
+    target_month: string;
     rollover: number;
     notes: string;
   }>;
@@ -217,17 +265,21 @@ budgetRoutes.get('/budget', (c) => {
     const children = rawChildren.map((cat) => {
       const catActivity = activityByCategory.get(cat.id) ?? 0;
       const catBudgeted = g.budget_mode === 'category' ? (categoryBudgets.get(cat.id) ?? 0) : 0;
+      const catMode = normalizeTargetMode(cat.target_type);
+      const effectiveRollover = cat.rollover === 1 || catMode === 'balance_by_date' ? 1 : 0;
       const catCarryover =
-        g.budget_mode === 'category' && cat.rollover === 1
+        g.budget_mode === 'category' && effectiveRollover === 1
           ? (priorCategoryBudgets.get(cat.id) ?? 0) + (priorActivityByCat.get(cat.id) ?? 0)
           : 0;
       const catAvailable = g.budget_mode === 'category' ? catCarryover + catBudgeted + catActivity : 0;
       const catTarget = g.budget_mode === 'category' ? (cat.target_amount ?? 0) : 0;
-      const catUnderfunded =
-        g.budget_mode === 'category' && catTarget > 0 ? Math.max(0, catTarget - catBudgeted) : 0;
+      const req =
+        g.budget_mode === 'category'
+          ? computeTargetRequirement(catTarget, catMode, cat.target_month, month, catCarryover, catBudgeted)
+          : { monthlyNeeded: 0, underfunded: 0 };
 
       if (g.budget_mode === 'category') {
-        totalUnderfunded += catUnderfunded;
+        totalUnderfunded += req.underfunded;
       }
 
       return {
@@ -236,13 +288,16 @@ budgetRoutes.get('/budget', (c) => {
         name: cat.name,
         sort_order: cat.sort_order,
         target_amount: cat.target_amount ?? 0,
-        rollover: cat.rollover ?? 0,
+        target_type: catMode,
+        target_month: cat.target_month ?? '',
+        monthly_target_needed: req.monthlyNeeded,
+        rollover: effectiveRollover,
         notes: cat.notes ?? '',
         carryover: catCarryover,
         budgeted: catBudgeted,
         activity: catActivity,
         available: catAvailable,
-        underfunded: catUnderfunded,
+        underfunded: req.underfunded,
       };
     });
 
@@ -252,9 +307,12 @@ budgetRoutes.get('/budget', (c) => {
         ? (groupBudgets.get(g.id) ?? 0)
         : children.reduce((sum, c) => sum + c.budgeted, 0);
 
+    const groupTargetMode = normalizeTargetMode(g.target_type);
+    const effectiveGroupRollover = g.rollover === 1 || groupTargetMode === 'balance_by_date' ? 1 : 0;
+
     const groupCarryover =
       g.budget_mode === 'group'
-        ? g.rollover === 1
+        ? effectiveGroupRollover === 1
           ? (priorGroupBudgets.get(g.id) ?? 0) +
             rawChildren.reduce((sum, c) => sum + (priorActivityByCat.get(c.id) ?? 0), 0)
           : 0
@@ -265,15 +323,23 @@ budgetRoutes.get('/budget', (c) => {
         ? groupCarryover + groupBudgeted + groupActivity
         : children.reduce((sum, c) => sum + c.available, 0);
 
-    const groupUnderfunded =
+    const groupReq =
       g.budget_mode === 'group'
-        ? g.target_amount > 0
-          ? Math.max(0, g.target_amount - groupBudgeted)
-          : 0
-        : children.reduce((sum, c) => sum + c.underfunded, 0);
+        ? computeTargetRequirement(
+            g.target_amount ?? 0,
+            groupTargetMode,
+            g.target_month,
+            month,
+            groupCarryover,
+            groupBudgeted
+          )
+        : {
+            monthlyNeeded: children.reduce((sum, c) => sum + c.monthly_target_needed, 0),
+            underfunded: children.reduce((sum, c) => sum + c.underfunded, 0),
+          };
 
     if (g.budget_mode === 'group') {
-      totalUnderfunded += groupUnderfunded;
+      totalUnderfunded += groupReq.underfunded;
     }
 
     totalBudgeted += groupBudgeted;
@@ -285,14 +351,119 @@ budgetRoutes.get('/budget', (c) => {
       budget_mode: g.budget_mode,
       sort_order: g.sort_order,
       target_amount: g.target_amount ?? 0,
-      rollover: g.rollover ?? 0,
+      target_type: groupTargetMode,
+      target_month: g.target_month ?? '',
+      monthly_target_needed: groupReq.monthlyNeeded,
+      rollover: effectiveGroupRollover,
       notes: g.notes ?? '',
       carryover: groupCarryover,
       budgeted: groupBudgeted,
       activity: groupActivity,
       available: groupAvailable,
-      underfunded: groupUnderfunded,
+      underfunded: groupReq.underfunded,
       categories: children,
+    };
+  });
+
+  // Credit Card Payment Envelopes
+  const ccEnabled = isCcPaymentsEnabled();
+  const ccAccounts = db
+    .prepare(
+      `SELECT a.id, a.name, a.logo_domain,
+              COALESCE(SUM(CASE WHEN t.date <= ? THEN t.amount ELSE 0 END), 0) AS balance
+       FROM accounts a
+       LEFT JOIN transactions t ON t.account_id = a.id
+       WHERE a.type = 'credit' AND a.on_budget = 1 AND a.closed = 0
+       GROUP BY a.id
+       ORDER BY a.sort_order ASC, a.id ASC`
+    )
+    .all(`${month}-31`) as Array<{ id: number; name: string; logo_domain: string; balance: number }>;
+
+  const ccBudgetRows = db
+    .prepare('SELECT account_id, budgeted FROM cc_payment_budgets WHERE month = ?')
+    .all(month) as Array<{ account_id: number; budgeted: number }>;
+  const ccBudgetsByAcc = new Map(ccBudgetRows.map((r) => [r.account_id, r.budgeted]));
+
+  const ccPriorBudgetRows = db
+    .prepare(
+      `SELECT account_id, COALESCE(SUM(budgeted), 0) AS total
+       FROM cc_payment_budgets
+       WHERE month < ?
+       GROUP BY account_id`
+    )
+    .all(month) as Array<{ account_id: number; total: number }>;
+  const ccPriorBudgetsByAcc = new Map(ccPriorBudgetRows.map((r) => [r.account_id, r.total]));
+
+  const creditCards = ccAccounts.map((acc) => {
+    // Categorized spending charged on this card in current month
+    const curSpendRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(spent), 0) AS total FROM (
+           SELECT ABS(t.amount) AS spent FROM transactions t
+           WHERE t.account_id = ? AND t.is_split = 0 AND t.category_id IS NOT NULL AND t.amount < 0 AND substr(t.date, 1, 7) = ?
+           UNION ALL
+           SELECT ABS(s.amount) AS spent FROM transaction_splits s
+           JOIN transactions t ON t.id = s.transaction_id
+           WHERE t.account_id = ? AND t.is_split = 1 AND s.category_id IS NOT NULL AND s.amount < 0 AND substr(t.date, 1, 7) = ?
+         )`
+      )
+      .get(acc.id, month, acc.id, month) as { total: number };
+
+    const priorSpendRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(spent), 0) AS total FROM (
+           SELECT ABS(t.amount) AS spent FROM transactions t
+           WHERE t.account_id = ? AND t.is_split = 0 AND t.category_id IS NOT NULL AND t.amount < 0 AND substr(t.date, 1, 7) < ?
+           UNION ALL
+           SELECT ABS(s.amount) AS spent FROM transaction_splits s
+           JOIN transactions t ON t.id = s.transaction_id
+           WHERE t.account_id = ? AND t.is_split = 1 AND s.category_id IS NOT NULL AND s.amount < 0 AND substr(t.date, 1, 7) < ?
+         )`
+      )
+      .get(acc.id, month, acc.id, month) as { total: number };
+
+    const curPaymentsRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(amount), 0) AS total
+         FROM transactions
+         WHERE account_id = ? AND transfer_account_id IS NOT NULL AND amount > 0 AND substr(date, 1, 7) = ?`
+      )
+      .get(acc.id, month) as { total: number };
+
+    const priorPaymentsRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(amount), 0) AS total
+         FROM transactions
+         WHERE account_id = ? AND transfer_account_id IS NOT NULL AND amount > 0 AND substr(date, 1, 7) < ?`
+      )
+      .get(acc.id, month) as { total: number };
+
+    const ccBudgeted = ccEnabled ? (ccBudgetsByAcc.get(acc.id) ?? 0) : 0;
+    if (ccEnabled) {
+      totalBudgeted += ccBudgeted;
+    }
+
+    const priorPool = Math.max(
+      0,
+      priorSpendRow.total + (ccPriorBudgetsByAcc.get(acc.id) ?? 0) - priorPaymentsRow.total
+    );
+    const availableForPayment = Math.max(
+      0,
+      priorPool + curSpendRow.total + ccBudgeted - curPaymentsRow.total
+    );
+    const debt = acc.balance < 0 ? Math.abs(acc.balance) : 0;
+    const shortfall = Math.max(0, debt - availableForPayment);
+
+    return {
+      account_id: acc.id,
+      name: acc.name,
+      logo_domain: acc.logo_domain,
+      balance: acc.balance,
+      budgeted: ccBudgeted,
+      funded_spending: curSpendRow.total,
+      payments: curPaymentsRow.total,
+      available_for_payment: availableForPayment,
+      shortfall,
     };
   });
 
@@ -316,6 +487,8 @@ budgetRoutes.get('/budget', (c) => {
       amount: uncategorizedRow.total,
       count: uncategorizedRow.count,
     },
+    cc_payments_enabled: ccEnabled,
+    credit_cards: creditCards,
     groups,
   });
 });
@@ -365,6 +538,33 @@ budgetRoutes.put('/budget/allocation', async (c) => {
   return c.json({ ok: true, month: body.month, target_type: body.target_type, target_id: body.target_id, budgeted });
 });
 
+budgetRoutes.put('/budget/cc-settings', async (c) => {
+  const body = await c.req.json<{ enabled?: boolean }>();
+  const val = body.enabled ? '1' : '0';
+  db.prepare(
+    `INSERT INTO app_settings (key, value) VALUES ('cc_payment_envelopes', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  ).run(val);
+  return c.json({ ok: true, cc_payments_enabled: body.enabled === true });
+});
+
+budgetRoutes.put('/budget/cc-allocation', async (c) => {
+  const body = await c.req.json<{ month?: string; account_id?: number; budgeted?: number }>();
+  if (!body.month || !isValidMonth(body.month)) {
+    return c.json({ error: 'Valid month (YYYY-MM) is required' }, 400);
+  }
+  if (!Number.isInteger(body.account_id)) {
+    return c.json({ error: 'account_id is required' }, 400);
+  }
+  const budgeted = Number.isInteger(body.budgeted) ? Math.max(0, body.budgeted!) : 0;
+  db.prepare(
+    `INSERT INTO cc_payment_budgets (month, account_id, budgeted)
+     VALUES (?, ?, ?)
+     ON CONFLICT(month, account_id) DO UPDATE SET budgeted = excluded.budgeted`
+  ).run(body.month, body.account_id, budgeted);
+  return c.json({ ok: true, month: body.month, account_id: body.account_id, budgeted });
+});
+
 budgetRoutes.post('/budget/auto-assign-underfunded', async (c) => {
   const body = await c.req.json<{ month?: string }>();
   if (!body.month || !isValidMonth(body.month)) {
@@ -384,6 +584,31 @@ budgetRoutes.post('/budget/auto-assign-underfunded', async (c) => {
       curMap.set(`${r.target_type}:${r.target_id}`, r.budgeted);
     }
 
+    const priorActivityRows = db
+      .prepare(
+        `SELECT category_id, SUM(amount) AS activity
+         FROM (
+           SELECT t.category_id, t.amount FROM transactions t
+           JOIN accounts a ON a.id = t.account_id
+           WHERE a.on_budget = 1 AND t.is_split = 0 AND t.category_id IS NOT NULL AND substr(t.date, 1, 7) < ?
+           UNION ALL
+           SELECT s.category_id, s.amount FROM transaction_splits s
+           JOIN transactions t ON t.id = s.transaction_id
+           JOIN accounts a ON a.id = t.account_id
+           WHERE a.on_budget = 1 AND t.is_split = 1 AND s.category_id IS NOT NULL AND substr(t.date, 1, 7) < ?
+         ) GROUP BY category_id`
+      )
+      .all(month, month) as Array<{ category_id: number; activity: number }>;
+    const priorActMap = new Map(priorActivityRows.map((r) => [r.category_id, r.activity]));
+
+    const priorBudgetRows = db
+      .prepare(
+        `SELECT target_type, target_id, COALESCE(SUM(budgeted), 0) AS total
+         FROM monthly_budgets WHERE month < ? GROUP BY target_type, target_id`
+      )
+      .all(month) as Array<{ target_type: string; target_id: number; total: number }>;
+    const priorBudMap = new Map(priorBudgetRows.map((r) => [`${r.target_type}:${r.target_id}`, r.total]));
+
     const upsert = db.prepare(
       `INSERT INTO monthly_budgets (month, target_type, target_id, budgeted)
        VALUES (?, ?, ?, ?)
@@ -391,12 +616,12 @@ budgetRoutes.post('/budget/auto-assign-underfunded', async (c) => {
     );
 
     const groups = db
-      .prepare('SELECT id, budget_mode, target_amount FROM category_groups WHERE archived = 0')
-      .all() as Array<{ id: number; budget_mode: 'category' | 'group'; target_amount: number }>;
+      .prepare('SELECT id, budget_mode, target_amount, target_type, target_month, rollover FROM category_groups WHERE archived = 0')
+      .all() as Array<{ id: number; budget_mode: 'category' | 'group'; target_amount: number; target_type: string; target_month: string; rollover: number }>;
 
     const cats = db
-      .prepare('SELECT id, group_id, target_amount FROM categories WHERE archived = 0')
-      .all() as Array<{ id: number; group_id: number; target_amount: number }>;
+      .prepare('SELECT id, group_id, target_amount, target_type, target_month, rollover FROM categories WHERE archived = 0')
+      .all() as Array<{ id: number; group_id: number; target_amount: number; target_type: string; target_month: string; rollover: number }>;
 
     const groupModeById = new Map(groups.map((g) => [g.id, g.budget_mode]));
     let count = 0;
@@ -404,9 +629,17 @@ budgetRoutes.post('/budget/auto-assign-underfunded', async (c) => {
     for (const g of groups) {
       if (g.budget_mode === 'group' && g.target_amount > 0) {
         const cur = curMap.get(`group:${g.id}`) ?? 0;
-        if (cur < g.target_amount) {
+        const gMode = normalizeTargetMode(g.target_type);
+        const effRoll = g.rollover === 1 || gMode === 'balance_by_date';
+        const gChildren = cats.filter((c) => c.group_id === g.id);
+        const carry = effRoll
+          ? (priorBudMap.get(`group:${g.id}`) ?? 0) +
+            gChildren.reduce((s, c) => s + (priorActMap.get(c.id) ?? 0), 0)
+          : 0;
+        const req = computeTargetRequirement(g.target_amount, gMode, g.target_month, month, carry, cur);
+        if (req.underfunded > 0) {
           previous.push({ target_type: 'group', target_id: g.id, budgeted: cur });
-          upsert.run(month, 'group', g.id, g.target_amount);
+          upsert.run(month, 'group', g.id, cur + req.underfunded);
           count++;
         }
       }
@@ -415,9 +648,15 @@ budgetRoutes.post('/budget/auto-assign-underfunded', async (c) => {
     for (const cat of cats) {
       if (groupModeById.get(cat.group_id) === 'category' && cat.target_amount > 0) {
         const cur = curMap.get(`category:${cat.id}`) ?? 0;
-        if (cur < cat.target_amount) {
+        const cMode = normalizeTargetMode(cat.target_type);
+        const effRoll = cat.rollover === 1 || cMode === 'balance_by_date';
+        const carry = effRoll
+          ? (priorBudMap.get(`category:${cat.id}`) ?? 0) + (priorActMap.get(cat.id) ?? 0)
+          : 0;
+        const req = computeTargetRequirement(cat.target_amount, cMode, cat.target_month, month, carry, cur);
+        if (req.underfunded > 0) {
           previous.push({ target_type: 'category', target_id: cat.id, budgeted: cur });
-          upsert.run(month, 'category', cat.id, cat.target_amount);
+          upsert.run(month, 'category', cat.id, cur + req.underfunded);
           count++;
         }
       }
@@ -527,6 +766,8 @@ budgetRoutes.post('/category-groups', async (c) => {
     name?: string;
     budget_mode?: 'category' | 'group';
     target_amount?: number;
+    target_type?: string;
+    target_month?: string;
     rollover?: boolean;
     notes?: string;
   }>();
@@ -534,7 +775,9 @@ budgetRoutes.post('/category-groups', async (c) => {
   if (!name) return c.json({ error: 'Group name is required' }, 400);
   const mode = body.budget_mode === 'group' ? 'group' : 'category';
   const targetAmount = Number.isInteger(body.target_amount) ? Math.max(0, body.target_amount!) : 0;
-  const rollover = body.rollover ? 1 : 0;
+  const targetType = normalizeTargetMode(body.target_type);
+  const targetMonth = body.target_month && isValidMonth(body.target_month) ? body.target_month : '';
+  const rollover = body.rollover || targetType === 'balance_by_date' ? 1 : 0;
   const notes = body.notes ?? '';
 
   const maxSort = db.prepare('SELECT COALESCE(MAX(sort_order), -1) as m FROM category_groups').get() as {
@@ -542,9 +785,9 @@ budgetRoutes.post('/category-groups', async (c) => {
   };
   const res = db
     .prepare(
-      'INSERT INTO category_groups (name, budget_mode, sort_order, target_amount, rollover, notes) VALUES (?, ?, ?, ?, ?, ?)'
+      'INSERT INTO category_groups (name, budget_mode, sort_order, target_amount, target_type, target_month, rollover, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     )
-    .run(name, mode, maxSort.m + 1, targetAmount, rollover, notes);
+    .run(name, mode, maxSort.m + 1, targetAmount, targetType, targetMonth, rollover, notes);
 
   const group = db.prepare('SELECT * FROM category_groups WHERE id = ?').get(res.lastInsertRowid);
   return c.json({ group }, 201);
@@ -575,6 +818,8 @@ budgetRoutes.patch('/category-groups/:id', async (c) => {
     sort_order?: number;
     archived?: boolean;
     target_amount?: number;
+    target_type?: string;
+    target_month?: string;
     rollover?: boolean;
     notes?: string;
   }>();
@@ -596,6 +841,17 @@ budgetRoutes.patch('/category-groups/:id', async (c) => {
       Math.max(0, body.target_amount!),
       id
     );
+  }
+  if (body.target_type !== undefined) {
+    const tType = normalizeTargetMode(body.target_type);
+    db.prepare('UPDATE category_groups SET target_type = ? WHERE id = ?').run(tType, id);
+    if (tType === 'balance_by_date') {
+      db.prepare('UPDATE category_groups SET rollover = 1 WHERE id = ?').run(id);
+    }
+  }
+  if (body.target_month !== undefined) {
+    const tMonth = body.target_month && isValidMonth(body.target_month) ? body.target_month : '';
+    db.prepare('UPDATE category_groups SET target_month = ? WHERE id = ?').run(tMonth, id);
   }
   if (typeof body.rollover === 'boolean') {
     db.prepare('UPDATE category_groups SET rollover = ? WHERE id = ?').run(body.rollover ? 1 : 0, id);
@@ -619,6 +875,8 @@ budgetRoutes.post('/categories', async (c) => {
     group_id?: number;
     name?: string;
     target_amount?: number;
+    target_type?: string;
+    target_month?: string;
     rollover?: boolean;
     notes?: string;
   }>();
@@ -627,7 +885,9 @@ budgetRoutes.post('/categories', async (c) => {
     return c.json({ error: 'group_id and name are required' }, 400);
   }
   const targetAmount = Number.isInteger(body.target_amount) ? Math.max(0, body.target_amount!) : 0;
-  const rollover = body.rollover ? 1 : 0;
+  const targetType = normalizeTargetMode(body.target_type);
+  const targetMonth = body.target_month && isValidMonth(body.target_month) ? body.target_month : '';
+  const rollover = body.rollover || targetType === 'balance_by_date' ? 1 : 0;
   const notes = body.notes ?? '';
 
   const maxSort = db
@@ -636,9 +896,9 @@ budgetRoutes.post('/categories', async (c) => {
 
   const res = db
     .prepare(
-      'INSERT INTO categories (group_id, name, sort_order, target_amount, rollover, notes) VALUES (?, ?, ?, ?, ?, ?)'
+      'INSERT INTO categories (group_id, name, sort_order, target_amount, target_type, target_month, rollover, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     )
-    .run(body.group_id, name, maxSort.m + 1, targetAmount, rollover, notes);
+    .run(body.group_id, name, maxSort.m + 1, targetAmount, targetType, targetMonth, rollover, notes);
 
   const category = db.prepare('SELECT * FROM categories WHERE id = ?').get(res.lastInsertRowid);
   return c.json({ category }, 201);
@@ -669,6 +929,8 @@ budgetRoutes.patch('/categories/:id', async (c) => {
     sort_order?: number;
     archived?: boolean;
     target_amount?: number;
+    target_type?: string;
+    target_month?: string;
     rollover?: boolean;
     notes?: string;
   }>();
@@ -690,6 +952,17 @@ budgetRoutes.patch('/categories/:id', async (c) => {
       Math.max(0, body.target_amount!),
       id
     );
+  }
+  if (body.target_type !== undefined) {
+    const tType = normalizeTargetMode(body.target_type);
+    db.prepare('UPDATE categories SET target_type = ? WHERE id = ?').run(tType, id);
+    if (tType === 'balance_by_date') {
+      db.prepare('UPDATE categories SET rollover = 1 WHERE id = ?').run(id);
+    }
+  }
+  if (body.target_month !== undefined) {
+    const tMonth = body.target_month && isValidMonth(body.target_month) ? body.target_month : '';
+    db.prepare('UPDATE categories SET target_month = ? WHERE id = ?').run(tMonth, id);
   }
   if (typeof body.rollover === 'boolean') {
     db.prepare('UPDATE categories SET rollover = ? WHERE id = ?').run(body.rollover ? 1 : 0, id);

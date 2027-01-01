@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Check } from 'lucide-react';
+import { Check, Globe } from 'lucide-react';
 import { api } from '../lib/api';
+import { matchBankDomain, POPULAR_BANKS } from '../lib/brandLogos';
 import { evaluateCurrencyExpression, getTodayISO } from '../lib/format';
 import type { Account, AccountType } from '../lib/types';
+import { AccountLogo } from './BrandLogo';
 import { ResponsiveModal } from './ResponsiveModal';
+import { TouchCurrencyField } from './TouchCurrencyField';
 
 interface AccountSheetProps {
   opened: boolean;
@@ -27,6 +30,7 @@ export function AccountSheet({ opened, account, onClose, onSaved }: AccountSheet
   const [type, setType] = useState<AccountType>('checking');
   const [onBudget, setOnBudget] = useState(true);
   const [startingBalance, setStartingBalance] = useState('');
+  const [logoDomain, setLogoDomain] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -39,16 +43,20 @@ export function AccountSheet({ opened, account, onClose, onSaved }: AccountSheet
         setType(account.type);
         setOnBudget(account.on_budget === 1);
         setStartingBalance('');
+        setLogoDomain(account.logo_domain || '');
         setNotes(account.notes || '');
       } else {
         setName('');
         setType('checking');
         setOnBudget(true);
         setStartingBalance('');
+        setLogoDomain('');
         setNotes('');
       }
     }
   }, [opened, account]);
+
+  const autoBankDomain = matchBankDomain(name);
 
   const handleTypeChange = (nextType: AccountType) => {
     setType(nextType);
@@ -72,6 +80,7 @@ export function AccountSheet({ opened, account, onClose, onSaved }: AccountSheet
           name: name.trim(),
           type,
           on_budget: onBudget,
+          logo_domain: logoDomain,
           notes,
         });
       } else {
@@ -81,6 +90,7 @@ export function AccountSheet({ opened, account, onClose, onSaved }: AccountSheet
           on_budget: onBudget,
           starting_balance: evaluateCurrencyExpression(startingBalance),
           starting_date: getTodayISO(),
+          logo_domain: logoDomain,
           notes,
         });
       }
@@ -132,7 +142,7 @@ export function AccountSheet({ opened, account, onClose, onSaved }: AccountSheet
           type="submit"
           form="account-sheet-form"
           disabled={saving}
-          className="px-3 py-1 rounded-lg bg-[#3B5EDA] hover:bg-[#4E6FF0] text-white text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-60"
+          className="px-3 py-1 rounded-lg bg-money-primary hover:bg-money-primary-hover text-white text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-60"
         >
           <Check className="w-3.5 h-3.5" />
           <span>{saving ? 'Saving...' : 'Save'}</span>
@@ -141,13 +151,13 @@ export function AccountSheet({ opened, account, onClose, onSaved }: AccountSheet
     >
       <form id="account-sheet-form" onSubmit={handleSubmit} className="p-5 space-y-4">
         {error && (
-          <div className="p-3 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-semibold">
+          <div className="p-3 rounded-lg bg-money-danger/10 text-money-danger-ink text-xs font-semibold">
             {error}
           </div>
         )}
 
         <div>
-          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+          <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
             Account Name
           </label>
           <input
@@ -156,18 +166,18 @@ export function AccountSheet({ opened, account, onClose, onSaved }: AccountSheet
             placeholder="e.g. Chase Checking, Sapphire Card"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+            className="w-full px-3 py-2 rounded-lg bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-sm outline-none focus:border-money-focus"
           />
         </div>
 
         <div>
-          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+          <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
             Account Type
           </label>
           <select
             value={type}
             onChange={(e) => handleTypeChange(e.target.value as AccountType)}
-            className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+            className="w-full px-3 py-2 rounded-lg bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-sm outline-none focus:border-money-focus"
           >
             {ACCOUNT_TYPES.map((t) => (
               <option key={t.value} value={t.value}>
@@ -177,12 +187,12 @@ export function AccountSheet({ opened, account, onClose, onSaved }: AccountSheet
           </select>
         </div>
 
-        <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+        <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700">
           <div>
             <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
               On-Budget Account
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-money-muted">
               {onBudget ? 'Included in monthly budget & spending' : 'Tracking only (Net Worth)'}
             </div>
           </div>
@@ -192,7 +202,7 @@ export function AccountSheet({ opened, account, onClose, onSaved }: AccountSheet
             aria-checked={onBudget}
             onClick={() => setOnBudget((v) => !v)}
             className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-              onBudget ? 'bg-[#3B5EDA]' : 'bg-slate-200 dark:bg-slate-700'
+              onBudget ? 'bg-money-primary' : 'bg-slate-200 dark:bg-slate-700'
             }`}
           >
             <span
@@ -205,22 +215,90 @@ export function AccountSheet({ opened, account, onClose, onSaved }: AccountSheet
 
         {!account && (
           <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
               Starting Balance ($)
             </label>
-            <input
-              type="text"
-              inputMode="decimal"
+            <TouchCurrencyField
+              title={name.trim() ? `${name.trim()} · Starting Balance` : 'Starting Balance'}
+              subtitle={type === 'credit' || type === 'loan' ? 'Tap − for credit card or loan debt' : 'Opening account balance'}
+              allowNegative
               placeholder="0.00 (use negative for credit card / loan debt)"
               value={startingBalance}
-              onChange={(e) => setStartingBalance(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm tabular-nums outline-none focus:border-[#3B5EDA]"
+              onChange={setStartingBalance}
+              className="w-full min-h-[38px] px-3 py-2 rounded-lg bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-sm"
             />
           </div>
         )}
 
         <div>
-          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+          <div className="flex items-center justify-between mb-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted">
+              Bank Logo (Website Domain)
+            </label>
+            {logoDomain && (
+              <button
+                type="button"
+                onClick={() => setLogoDomain('')}
+                className="text-[11px] font-semibold text-money-accent hover:underline cursor-pointer"
+              >
+                {logoDomain === 'none' ? 'Re-enable auto' : 'Reset to auto'}
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2.5">
+            <AccountLogo
+              name={name || 'Account'}
+              type={type}
+              logoDomain={logoDomain}
+              size="lg"
+            />
+            <div className="relative flex-1 min-w-0">
+              <Globe className="w-3.5 h-3.5 text-money-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                inputMode="url"
+                autoCapitalize="none"
+                autoCorrect="off"
+                placeholder={autoBankDomain ? `Auto: ${autoBankDomain}` : 'e.g. chase.com, navyfederal.org'}
+                value={logoDomain === 'none' ? '' : logoDomain}
+                onChange={(e) => setLogoDomain(e.target.value)}
+                className="w-full pl-8 pr-3 py-2 rounded-lg bg-money-field border border-money-line text-sm outline-none focus:border-money-focus"
+              />
+            </div>
+            {logoDomain !== 'none' && (autoBankDomain || logoDomain) && (
+              <button
+                type="button"
+                onClick={() => setLogoDomain('none')}
+                className="px-2.5 py-2 rounded-lg border border-money-line bg-money-paper text-[11px] font-semibold text-money-muted hover:text-slate-800 shrink-0 cursor-pointer"
+                title="Use generic account icon instead of bank logo"
+              >
+                Hide
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 overflow-x-auto pt-2 pb-0.5">
+            {POPULAR_BANKS.map((bank) => {
+              const active = logoDomain.toLowerCase() === bank.domain || (!logoDomain && autoBankDomain === bank.domain);
+              return (
+                <button
+                  key={bank.domain}
+                  type="button"
+                  onClick={() => setLogoDomain(bank.domain)}
+                  className={`px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap border transition cursor-pointer shrink-0 ${
+                    active
+                      ? 'bg-money-accent-soft border-money-focus/50 text-money-accent'
+                      : 'bg-money-paper border-money-line text-money-muted hover:text-slate-800'
+                  }`}
+                >
+                  {bank.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
             Notes
           </label>
           <input
@@ -228,7 +306,7 @@ export function AccountSheet({ opened, account, onClose, onSaved }: AccountSheet
             placeholder="Optional notes"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-[#3B5EDA]"
+            className="w-full px-3 py-2 rounded-lg bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-sm outline-none focus:border-money-focus"
           />
         </div>
 
@@ -247,7 +325,7 @@ export function AccountSheet({ opened, account, onClose, onSaved }: AccountSheet
                 type="button"
                 onClick={handleDelete}
                 disabled={saving}
-                className="px-2.5 py-2 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-500/10 cursor-pointer"
+                className="px-2.5 py-2 rounded-lg text-xs font-semibold text-money-danger-ink hover:bg-money-danger/10 cursor-pointer"
               >
                 Delete
               </button>
@@ -267,7 +345,7 @@ export function AccountSheet({ opened, account, onClose, onSaved }: AccountSheet
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 rounded-lg bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-60"
+              className="px-4 py-2 rounded-lg bg-money-primary hover:bg-money-primary-hover text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-60"
             >
               {saving ? 'Saving...' : account ? 'Save Changes' : 'Create Account'}
             </button>

@@ -245,10 +245,12 @@ scheduledRoutes.get('/scheduled', (c) => {
       `SELECT
         s.*,
         a.name AS account_name,
+        p.logo_domain AS payee_logo_domain,
         c.name AS category_name,
         ta.name AS transfer_account_name
       FROM scheduled_transactions s
       JOIN accounts a ON a.id = s.account_id
+      LEFT JOIN payees p ON p.name = s.payee COLLATE NOCASE
       LEFT JOIN categories c ON c.id = s.category_id
       LEFT JOIN accounts ta ON ta.id = s.transfer_account_id
       ${where}

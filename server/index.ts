@@ -13,6 +13,7 @@ import { payeeRoutes } from './routes/payees.js';
 import { scheduledRoutes } from './routes/scheduled.js';
 import { reportRoutes } from './routes/reports.js';
 import { exportRoutes } from './routes/export.js';
+import { logoRoutes } from './routes/logos.js';
 
 initDb();
 
@@ -28,6 +29,7 @@ app.route('/api', payeeRoutes);
 app.route('/api', scheduledRoutes);
 app.route('/api', reportRoutes);
 app.route('/api', exportRoutes);
+app.route('/api', logoRoutes);
 
 // Serve built Vite SPA in production
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

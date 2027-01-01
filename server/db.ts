@@ -6,6 +6,9 @@ const dataDir = process.env.DATA_DIR || path.resolve(process.cwd(), 'data');
 fs.mkdirSync(dataDir, { recursive: true });
 
 export const DB_PATH = path.join(dataDir, 'money.db');
+export const LOGOS_DIR = path.join(dataDir, 'logos');
+export const ATTACHMENTS_DIR = path.join(dataDir, 'attachments');
+fs.mkdirSync(ATTACHMENTS_DIR, { recursive: true });
 
 export const db = new Database(DB_PATH);
 db.pragma('journal_mode = WAL');
@@ -137,6 +140,41 @@ export function initDb() {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_scheduled_next_date ON scheduled_transactions(next_date);
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS cc_payment_budgets (
+      month TEXT NOT NULL,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      budgeted INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (month, account_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS payee_rules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      match_type TEXT NOT NULL DEFAULT 'contains' CHECK (match_type IN ('contains', 'starts_with', 'exact')),
+      pattern TEXT NOT NULL,
+      rename_to TEXT NOT NULL,
+      category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+      is_income INTEGER NOT NULL DEFAULT 0 CHECK (is_income IN (0, 1)),
+      priority INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS transaction_attachments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+      filename TEXT NOT NULL,
+      original_name TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_attachments_tx ON transaction_attachments(transaction_id);
   `);
 
   runMigrations();
@@ -152,14 +190,20 @@ function ensureColumn(table: string, column: string, definition: string) {
 
 function runMigrations() {
   ensureColumn('category_groups', 'target_amount', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('category_groups', 'target_type', "TEXT NOT NULL DEFAULT 'monthly_set_aside'");
+  ensureColumn('category_groups', 'target_month', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('category_groups', 'rollover', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('category_groups', 'notes', "TEXT NOT NULL DEFAULT ''");
 
   ensureColumn('categories', 'target_amount', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('categories', 'target_type', "TEXT NOT NULL DEFAULT 'monthly_set_aside'");
+  ensureColumn('categories', 'target_month', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('categories', 'rollover', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('categories', 'notes', "TEXT NOT NULL DEFAULT ''");
 
   ensureColumn('transactions', 'flag', 'TEXT DEFAULT NULL');
+  ensureColumn('accounts', 'logo_domain', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('payees', 'logo_domain', "TEXT NOT NULL DEFAULT ''");
 
   // Migrate scheduled_transactions table if it still has the legacy CHECK constraint (missing semimonthly/auto_post/end_date)
   const schedSchema = db

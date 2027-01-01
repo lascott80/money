@@ -34,11 +34,21 @@ export function AuthPage() {
   };
 
   return (
-    <div className="min-h-screen w-full flex items-center justify-center bg-[#1E2952] dark:bg-[#0E1428] px-4 py-10">
-      <div className="w-full max-w-sm">
+    <div
+      className="h-full w-full flex items-center justify-center bg-money-navy-deep px-4 py-10 relative overflow-y-auto"
+      style={{
+        backgroundImage:
+          'radial-gradient(80% 55% at 50% -8%, rgba(59, 113, 199, 0.34) 0%, transparent 65%), radial-gradient(60% 50% at 85% 95%, rgba(42, 89, 162, 0.2) 0%, transparent 65%)',
+      }}
+    >
+      <div className="w-full max-w-sm relative z-10 money-modal-in">
         <div className="text-center mb-6">
-          <div className="mx-auto mb-3 h-14 w-14 rounded-2xl bg-[#4E60FF] text-white flex items-center justify-center text-3xl font-extrabold shadow-lg shadow-black/25">
-            $
+          <div className="mx-auto mb-3.5 size-16 rounded-[18px] p-1 bg-white/8 ring-1 ring-white/20 shadow-2xl shadow-black/40 backdrop-blur-xs">
+            <img
+              src="/icon-192.png"
+              alt="Money"
+              className="size-full rounded-[14px] object-cover"
+            />
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight text-white">Money</h1>
           <p className="text-sm text-indigo-200/80 mt-1">
@@ -50,16 +60,16 @@ export function AuthPage() {
 
         <form
           onSubmit={handleSubmit}
-          className="rounded-2xl bg-white dark:bg-[#161B26] border border-white/10 shadow-2xl p-6 space-y-4"
+          className="money-card rounded-2xl bg-money-paper border border-money-line dark:border-white/12 shadow-2xl p-6 space-y-4"
         >
           {error && (
-            <div className="p-3 rounded-xl bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-semibold text-center">
+            <div className="p-3 rounded-xl bg-money-danger-soft text-money-danger-ink text-xs font-semibold text-center border border-money-danger/20">
               {error}
             </div>
           )}
 
           <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
               Username
             </label>
             <input
@@ -68,13 +78,13 @@ export function AuthPage() {
               placeholder="e.g. alex"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white outline-none focus:border-[#3B5EDA]"
+              className="w-full px-3 py-2.5 rounded-xl bg-money-field border border-money-line text-sm text-money-ink outline-none transition focus:border-money-focus focus:ring-3 focus:ring-money-focus/15"
             />
           </div>
 
           {isSetup && (
             <div>
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
                 Display Name
               </label>
               <input
@@ -82,13 +92,13 @@ export function AuthPage() {
                 placeholder="e.g. Alex"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white outline-none focus:border-[#3B5EDA]"
+                className="w-full px-3 py-2.5 rounded-xl bg-money-field border border-money-line text-sm text-money-ink outline-none transition focus:border-money-focus focus:ring-3 focus:ring-money-focus/15"
               />
             </div>
           )}
 
           <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
               Password
             </label>
             <input
@@ -97,13 +107,13 @@ export function AuthPage() {
               placeholder={isSetup ? 'At least 6 characters' : 'Your password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white outline-none focus:border-[#3B5EDA]"
+              className="w-full px-3 py-2.5 rounded-xl bg-money-field border border-money-line text-sm text-money-ink outline-none transition focus:border-money-focus focus:ring-3 focus:ring-money-focus/15"
             />
           </div>
 
           {isSetup && (
             <div>
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-money-muted mb-1">
                 Confirm Password
               </label>
               <input
@@ -112,7 +122,7 @@ export function AuthPage() {
                 placeholder="Repeat password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white outline-none focus:border-[#3B5EDA]"
+                className="w-full px-3 py-2.5 rounded-xl bg-money-field border border-money-line text-sm text-money-ink outline-none transition focus:border-money-focus focus:ring-3 focus:ring-money-focus/15"
               />
             </div>
           )}
@@ -120,9 +130,9 @@ export function AuthPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-2.5 px-4 rounded-xl bg-[#3B5EDA] hover:bg-[#2F4EC8] text-white text-sm font-bold shadow-sm transition cursor-pointer disabled:opacity-60"
+            className="w-full py-2.5 px-4 rounded-xl bg-linear-to-b from-[#3569bc] to-money-primary hover:from-[#3d72c9] hover:to-money-primary-hover text-white text-sm font-bold shadow-md shadow-money-primary/20 ring-1 ring-inset ring-white/15 active:scale-[0.99] transition cursor-pointer disabled:opacity-60"
           >
-            {loading ? 'Please wait...' : isSetup ? 'Create Admin Account' : 'Sign In'}
+            {loading ? 'Signing in…' : isSetup ? 'Create Admin Account' : 'Sign In'}
           </button>
         </form>
       </div>

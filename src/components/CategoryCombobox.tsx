@@ -53,7 +53,8 @@ export function CategoryCombobox({
   const [open, setOpen] = useState(autoOpen);
   const [query, setQuery] = useState('');
   const [highlightIdx, setHighlightIdx] = useState(0);
-  const [menuPos, setMenuPos] = useState<{ top: number; left: number; width: number; openUp: boolean } | null>(null);
+  const [hasNavigated, setHasNavigated] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; width: number; maxHeight: number; openUp: boolean } | null>(null);
 
   const triggerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -125,14 +126,24 @@ export function CategoryCombobox({
   const updateMenuPosition = () => {
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const openUp = spaceBelow < 250 && rect.top > 250;
-    const minWidth = Math.max(rect.width, 220);
-    const maxLeft = Math.max(8, window.innerWidth - minWidth - 8);
+    const vv = window.visualViewport;
+    const viewTop = vv ? vv.offsetTop : 0;
+    const viewBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+    const viewWidth = vv ? vv.width : window.innerWidth;
+    const spaceBelow = viewBottom - rect.bottom - 8;
+    const spaceAbove = rect.top - viewTop - 8;
+    const openUp = spaceBelow < 180 && spaceAbove > spaceBelow;
+    const isPhone = viewWidth < 640;
+    const minWidth = isPhone
+      ? Math.min(viewWidth - 16, Math.max(rect.width, 260))
+      : Math.max(rect.width, 220);
+    const maxLeft = Math.max(8, viewWidth - minWidth - 8);
+    const availSpace = openUp ? spaceAbove : spaceBelow;
     setMenuPos({
       top: openUp ? rect.top - 4 : rect.bottom + 4,
-      left: Math.min(rect.left, maxLeft),
+      left: isPhone ? Math.max(8, Math.min(rect.left, maxLeft)) : Math.min(rect.left, maxLeft),
       width: minWidth,
+      maxHeight: Math.max(132, Math.min(264, availSpace)),
       openUp,
     });
   };
@@ -146,7 +157,11 @@ export function CategoryCombobox({
   useEffect(() => {
     if (!open) return;
     updateMenuPosition();
-    setHighlightIdx(0);
+    setHasNavigated(false);
+    if (!query.trim()) {
+      const currentIdx = allOptions.findIndex((o) => o.value === value);
+      setHighlightIdx(currentIdx >= 0 ? currentIdx : 0);
+    }
 
     const onScrollOrResize = () => updateMenuPosition();
     const onMouseDown = (e: MouseEvent) => {
@@ -154,22 +169,44 @@ export function CategoryCombobox({
       if (triggerRef.current?.contains(target) || listRef.current?.contains(target)) return;
       setOpen(false);
       setQuery('');
+      setHasNavigated(false);
       onCancel?.();
     };
 
     window.addEventListener('resize', onScrollOrResize);
     window.addEventListener('scroll', onScrollOrResize, true);
+    window.visualViewport?.addEventListener('resize', onScrollOrResize);
+    window.visualViewport?.addEventListener('scroll', onScrollOrResize);
     document.addEventListener('mousedown', onMouseDown);
     return () => {
       window.removeEventListener('resize', onScrollOrResize);
       window.removeEventListener('scroll', onScrollOrResize, true);
+      window.visualViewport?.removeEventListener('resize', onScrollOrResize);
+      window.visualViewport?.removeEventListener('scroll', onScrollOrResize);
       document.removeEventListener('mousedown', onMouseDown);
     };
   }, [open]);
 
   useEffect(() => {
-    setHighlightIdx(0);
-  }, [query]);
+    const q = query.trim().toLowerCase();
+    if (!q) {
+      const currentIdx = filteredOptions.findIndex((o) => o.value === value);
+      setHighlightIdx(currentIdx >= 0 ? currentIdx : 0);
+      return;
+    }
+    const exactIdx = filteredOptions.findIndex((o) => o.label.toLowerCase() === q);
+    if (exactIdx >= 0) {
+      setHighlightIdx(exactIdx);
+      return;
+    }
+    const prefixIdx = filteredOptions.findIndex((o) => o.label.toLowerCase().startsWith(q));
+    if (prefixIdx >= 0) {
+      setHighlightIdx(prefixIdx);
+      return;
+    }
+    const labelMatchIdx = filteredOptions.findIndex((o) => o.label.toLowerCase().includes(q));
+    setHighlightIdx(labelMatchIdx >= 0 ? labelMatchIdx : 0);
+  }, [query, filteredOptions, value]);
 
   // Keep highlighted option visible when navigating via keyboard
   useEffect(() => {
@@ -182,6 +219,7 @@ export function CategoryCombobox({
     onChange(opt.value);
     setOpen(false);
     setQuery('');
+    setHasNavigated(false);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -195,9 +233,11 @@ export function CategoryCombobox({
 
     if (e.key === 'ArrowDown') {
       e.preventDefault();
+      setHasNavigated(true);
       setHighlightIdx((i) => Math.min(filteredOptions.length - 1, i + 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
+      setHasNavigated(true);
       setHighlightIdx((i) => Math.max(0, i - 1));
     } else if (e.key === 'Enter') {
       e.preventDefault();
@@ -209,11 +249,20 @@ export function CategoryCombobox({
       e.stopPropagation();
       setOpen(false);
       setQuery('');
+      setHasNavigated(false);
       inputRef.current?.blur();
       onCancel?.();
     } else if (e.key === 'Tab') {
+      if (query.trim().length > 0 || hasNavigated) {
+        const target = filteredOptions[highlightIdx];
+        if (target) {
+          choose(target);
+          return;
+        }
+      }
       setOpen(false);
       setQuery('');
+      setHasNavigated(false);
     }
   };
 
@@ -268,7 +317,7 @@ export function CategoryCombobox({
             setQuery(e.target.value);
           }}
           onKeyDown={handleKeyDown}
-          className={`w-full pr-7 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 outline-none focus:border-[#3B5EDA] disabled:opacity-50 ${sizeClass}`}
+          className={`w-full pr-7 bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-slate-900 dark:text-slate-100 outline-none focus:border-money-focus disabled:opacity-50 ${sizeClass}`}
         />
         {open && query ? (
           <button
@@ -279,14 +328,14 @@ export function CategoryCombobox({
               setQuery('');
               inputRef.current?.focus();
             }}
-            className="absolute right-2 text-slate-400 hover:text-slate-600 cursor-pointer"
+            className="absolute right-2 text-money-muted hover:text-slate-600 cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         ) : (
           <ChevronDown
-            className={`w-3.5 h-3.5 text-slate-400 absolute right-2 pointer-events-none transition ${
-              open ? 'rotate-180 text-[#3B5EDA]' : ''
+            className={`w-3.5 h-3.5 text-money-muted absolute right-2 pointer-events-none transition ${
+              open ? 'rotate-180 text-money-accent' : ''
             }`}
           />
         )}
@@ -301,21 +350,22 @@ export function CategoryCombobox({
               position: 'fixed',
               left: menuPos.left,
               width: menuPos.width,
+              maxHeight: menuPos.maxHeight,
               ...(menuPos.openUp
                 ? { bottom: window.innerHeight - menuPos.top }
                 : { top: menuPos.top }),
             }}
-            className="z-[80] max-h-64 overflow-y-auto rounded-xl bg-white dark:bg-[#181D2B] border border-slate-200 dark:border-slate-700 shadow-xl py-1 text-xs"
+            className="money-popover money-popover-in z-[80] overflow-y-auto overscroll-contain rounded-xl border border-money-line py-1 text-sm sm:text-xs"
           >
             {filteredOptions.length === 0 ? (
-              <div className="px-3 py-4 text-center text-slate-400">
+              <div className="px-3 py-4 text-center text-money-muted">
                 No category matching &ldquo;{query}&rdquo;
               </div>
             ) : (
               groupedRender.map((section) => (
                 <div key={section.group || '__root__'}>
                   {section.group && (
-                    <div className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 select-none">
+                    <div className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-money-muted select-none">
                       {section.group}
                     </div>
                   )}
@@ -332,16 +382,16 @@ export function CategoryCombobox({
                           e.preventDefault();
                           choose(opt);
                         }}
-                        className={`w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                        className={`w-full px-3 py-2.5 sm:py-1.5 text-left flex items-center justify-between gap-2 transition cursor-pointer ${
                           isHighlighted
-                            ? 'bg-[#EEF2FF] dark:bg-[#24305A] text-[#3B5EDA] dark:text-[#8CA4FF]'
-                            : 'text-slate-700 dark:text-slate-200'
+                            ? 'bg-money-accent-soft text-money-accent'
+                            : 'text-money-ink-secondary hover:bg-money-inset'
                         }`}
                       >
                         <span className={`truncate ${isSelected ? 'font-bold' : 'font-medium'}`}>
                           {opt.label}
                         </span>
-                        {isSelected && <Check className="w-3.5 h-3.5 text-[#3B5EDA] shrink-0" />}
+                        {isSelected && <Check className="w-3.5 h-3.5 text-money-accent shrink-0" />}
                       </button>
                     );
                   })}
