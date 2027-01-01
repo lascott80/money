@@ -327,8 +327,11 @@ export function TransactionTable({
   const [sortField, setSortField] = useState<SortField>('date');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
-  // Inline click-to-categorize state
-  const [editingCatTxId, setEditingCatTxId] = useState<number | null>(null);
+  // Inline click-to-categorize state (scoped to desktop vs mobile view so hidden layout never mounts a duplicate portal)
+  const [editingCatTarget, setEditingCatTarget] = useState<{
+    txId: number;
+    view: 'desktop' | 'mobile';
+  } | null>(null);
 
   // Keyboard focus + Full Inline Row Editing state
   const [focusedTxId, setFocusedTxId] = useState<number | null>(null);
@@ -625,7 +628,7 @@ export function TransactionTable({
   };
 
   const handleInlineCategoryAssign = async (tx: Transaction, nextVal: string) => {
-    setEditingCatTxId(null);
+    setEditingCatTarget(null);
     const isIncome = nextVal === 'income';
     const categoryId = !isIncome && nextVal ? Number(nextVal) : null;
     try {
@@ -866,7 +869,8 @@ export function TransactionTable({
     const isSelected = selectedIds.has(tx.id);
     const flagMeta = getFlagMeta(tx.flag);
     const dotColor = tx.group_name ? groupColorByName.get(tx.group_name) : undefined;
-    const isEditingCat = editingCatTxId === tx.id;
+    const isEditingCat =
+      editingCatTarget?.txId === tx.id && editingCatTarget.view === 'desktop';
     const catCurrentVal = tx.is_income ? 'income' : tx.category_id ? String(tx.category_id) : '';
     const isSystemRow =
       tx.payee === 'Starting Balance' || tx.payee === 'Reconciliation Balance Adjustment';
@@ -1256,7 +1260,7 @@ export function TransactionTable({
               autoOpen
               value={catCurrentVal}
               onChange={(val) => handleInlineCategoryAssign(tx, val)}
-              onCancel={() => setEditingCatTxId(null)}
+              onCancel={() => setEditingCatTarget(null)}
               categoryGroups={categoryGroups}
               includeUncategorized
               uncategorizedLabel="Uncategorized"
@@ -1271,7 +1275,7 @@ export function TransactionTable({
               clickable={canCategorizeTransaction(tx)}
               onClick={(e) => {
                 e.stopPropagation();
-                setEditingCatTxId(tx.id);
+                setEditingCatTarget({ txId: tx.id, view: 'desktop' });
               }}
             />
           )}
@@ -1323,7 +1327,8 @@ export function TransactionTable({
   const renderMobileRow = (tx: Transaction) => {
     const flagMeta = getFlagMeta(tx.flag);
     const dotColor = tx.group_name ? groupColorByName.get(tx.group_name) : undefined;
-    const isEditingCat = editingCatTxId === tx.id;
+    const isEditingCat =
+      editingCatTarget?.txId === tx.id && editingCatTarget.view === 'mobile';
     const catCurrentVal = tx.is_income ? 'income' : tx.category_id ? String(tx.category_id) : '';
     const payeeTitle =
       tx.payee ||
@@ -1402,7 +1407,7 @@ export function TransactionTable({
                       autoOpen
                       value={catCurrentVal}
                       onChange={(val) => handleInlineCategoryAssign(tx, val)}
-                      onCancel={() => setEditingCatTxId(null)}
+                      onCancel={() => setEditingCatTarget(null)}
                       categoryGroups={categoryGroups}
                       includeUncategorized
                       uncategorizedLabel="Uncategorized"
@@ -1418,7 +1423,7 @@ export function TransactionTable({
                     clickable={canCategorizeTransaction(tx)}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setEditingCatTxId(tx.id);
+                      setEditingCatTarget({ txId: tx.id, view: 'mobile' });
                     }}
                   />
                 )}

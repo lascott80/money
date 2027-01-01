@@ -126,6 +126,10 @@ export function CategoryCombobox({
   const updateMenuPosition = () => {
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      setMenuPos(null);
+      return;
+    }
     const vv = window.visualViewport;
     const viewTop = vv ? vv.offsetTop : 0;
     const viewBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
@@ -149,7 +153,7 @@ export function CategoryCombobox({
   };
 
   useEffect(() => {
-    if (autoOpen && inputRef.current) {
+    if (autoOpen && inputRef.current && inputRef.current.getClientRects().length > 0) {
       inputRef.current.focus();
     }
   }, [autoOpen]);
