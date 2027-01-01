@@ -39,6 +39,32 @@ export function PayeeCombobox({
   const triggerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const interactingInsideRef = useRef(false);
+
+  const markInteractingInside = () => {
+    interactingInsideRef.current = true;
+    const onRelease = () => {
+      window.removeEventListener('pointerup', onRelease, true);
+      window.removeEventListener('mouseup', onRelease, true);
+      window.removeEventListener('touchend', onRelease, true);
+      window.setTimeout(() => {
+        interactingInsideRef.current = false;
+        if (
+          openRef.current &&
+          inputRef.current &&
+          document.activeElement !== inputRef.current &&
+          inputRef.current.getClientRects().length > 0
+        ) {
+          inputRef.current.focus({ preventScroll: true });
+        }
+      }, 0);
+    };
+    window.addEventListener('pointerup', onRelease, true);
+    window.addEventListener('mouseup', onRelease, true);
+    window.addEventListener('touchend', onRelease, true);
+  };
 
   // Sync external value changes when dropdown isn't actively being typed into
   useEffect(() => {
@@ -103,11 +129,41 @@ export function PayeeCombobox({
   };
 
   const closeAndReset = () => {
+    if (!openRef.current) return;
+    openRef.current = false;
     setOpen(false);
     setHasNavigated(false);
     if (!allowCreate) setQuery(value);
     inputRef.current?.blur();
   };
+
+  useEffect(() => {
+    if (!open) return;
+    if (!triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return;
+
+    type CloseWatcherLike = {
+      onclose: (() => void) | null;
+      destroy: () => void;
+    };
+    const CW = (window as unknown as { CloseWatcher?: new () => CloseWatcherLike }).CloseWatcher;
+    if (!CW) return;
+
+    let watcher: CloseWatcherLike | null = null;
+    try {
+      watcher = new CW();
+      watcher.onclose = () => {
+        markEscapeHandledOnKeyDown();
+        closeAndReset();
+      };
+    } catch {
+      watcher = null;
+    }
+    return () => {
+      watcher?.destroy();
+    };
+  }, [open, allowCreate, value]);
 
   useEffect(() => {
     if (!open) return;
@@ -180,6 +236,7 @@ export function PayeeCombobox({
   }, [highlightIdx, open]);
 
   const choosePayee = (p: PayeeInfo) => {
+    openRef.current = false;
     setQuery(p.name);
     onChange(p.name, p);
     setOpen(false);
@@ -187,6 +244,7 @@ export function PayeeCombobox({
 
   const chooseCreate = () => {
     if (!trimmedQuery) return;
+    openRef.current = false;
     setQuery(trimmedQuery);
     onChange(trimmedQuery, undefined);
     setOpen(false);
@@ -252,25 +310,63 @@ export function PayeeCombobox({
         : 'px-3 py-2 text-sm rounded-lg';
 
   return (
-    <div ref={triggerRef} className={`relative ${className}`}>
+    <div
+      ref={triggerRef}
+      onPointerDownCapture={markInteractingInside}
+      onMouseDownCapture={markInteractingInside}
+      onTouchStartCapture={markInteractingInside}
+      className={`relative ${className}`}
+    >
       <div className="relative flex items-center">
         <input
           ref={inputRef}
           autoFocus={autoFocus}
           type="text"
+          role="combobox"
+          aria-expanded={open}
+          aria-autocomplete="list"
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          data-lpignore="true"
+          data-1p-ignore="true"
+          data-bwignore="true"
+          data-keeper-ignore="true"
+          data-form-type="other"
           disabled={disabled}
           value={query}
           placeholder={placeholder}
           onFocus={() => {
-            if (!disabled) setOpen(true);
+            if (!disabled) {
+              openRef.current = true;
+              setOpen(true);
+            }
+          }}
+          onBlur={(e) => {
+            if (!openRef.current) return;
+            const next = e.relatedTarget as Node | null;
+            if (
+              interactingInsideRef.current ||
+              (next && (triggerRef.current?.contains(next) || listRef.current?.contains(next)))
+            ) {
+              return;
+            }
+            closeAndReset();
           }}
           onClick={() => {
-            if (!disabled && !open) setOpen(true);
+            if (!disabled && !open) {
+              openRef.current = true;
+              setOpen(true);
+            }
           }}
           onChange={(e) => {
             const next = e.target.value;
             setQuery(next);
-            if (!open) setOpen(true);
+            if (!open) {
+              openRef.current = true;
+              setOpen(true);
+            }
             if (allowCreate) {
               const exact = availablePayees.find((p) => p.name.toLowerCase() === next.trim().toLowerCase());
               onChange(next, exact);
@@ -315,6 +411,9 @@ export function PayeeCombobox({
         createPortal(
           <div
             ref={listRef}
+            onPointerDownCapture={markInteractingInside}
+            onMouseDownCapture={markInteractingInside}
+            onTouchStartCapture={markInteractingInside}
             style={{
               position: 'fixed',
               left: menuPos.left,
