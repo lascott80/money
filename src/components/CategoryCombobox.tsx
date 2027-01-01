@@ -59,6 +59,8 @@ export function CategoryCombobox({
   const triggerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
 
   const allOptions = useMemo<CategoryOption[]>(() => {
     const opts: CategoryOption[] = [];
@@ -153,10 +155,36 @@ export function CategoryCombobox({
   };
 
   useEffect(() => {
-    if (autoOpen && inputRef.current && inputRef.current.getClientRects().length > 0) {
-      inputRef.current.focus();
-    }
+    if (!autoOpen) return;
+    const focusIfVisible = () => {
+      if (inputRef.current && inputRef.current.getClientRects().length > 0) {
+        inputRef.current.focus({ preventScroll: true });
+      }
+    };
+    focusIfVisible();
+    const raf = requestAnimationFrame(focusIfVisible);
+    return () => cancelAnimationFrame(raf);
   }, [autoOpen]);
+
+  // Intercept Escape globally in capture phase while open so Escape always closes/cancels the dropdown
+  // (even if focus moved to the menu scrollbar, and without closing parent modals or inline rows)
+  useEffect(() => {
+    if (!open) return;
+    const onKeyCapture = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (!triggerRef.current || triggerRef.current.getClientRects().length === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      setOpen(false);
+      setQuery('');
+      setHasNavigated(false);
+      inputRef.current?.blur();
+      onCancelRef.current?.();
+    };
+    window.addEventListener('keydown', onKeyCapture, true);
+    return () => window.removeEventListener('keydown', onKeyCapture, true);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -174,7 +202,7 @@ export function CategoryCombobox({
       setOpen(false);
       setQuery('');
       setHasNavigated(false);
-      onCancel?.();
+      onCancelRef.current?.();
     };
 
     window.addEventListener('resize', onScrollOrResize);
@@ -362,14 +390,20 @@ export function CategoryCombobox({
             className="money-popover money-popover-in z-[80] overflow-y-auto overscroll-contain rounded-xl border border-money-line py-1 text-sm sm:text-xs"
           >
             {filteredOptions.length === 0 ? (
-              <div className="px-3 py-4 text-center text-money-muted">
+              <div
+                onMouseDown={(e) => e.preventDefault()}
+                className="px-3 py-4 text-center text-money-muted"
+              >
                 No category matching &ldquo;{query}&rdquo;
               </div>
             ) : (
               groupedRender.map((section) => (
                 <div key={section.group || '__root__'}>
                   {section.group && (
-                    <div className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-money-muted select-none">
+                    <div
+                      onMouseDown={(e) => e.preventDefault()}
+                      className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-money-muted select-none"
+                    >
                       {section.group}
                     </div>
                   )}

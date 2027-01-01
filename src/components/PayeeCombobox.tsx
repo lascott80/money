@@ -103,6 +103,23 @@ export function PayeeCombobox({
 
   useEffect(() => {
     if (!open) return;
+    const onKeyCapture = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (!triggerRef.current || triggerRef.current.getClientRects().length === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      setOpen(false);
+      setHasNavigated(false);
+      if (!allowCreate) setQuery(value);
+      inputRef.current?.blur();
+    };
+    window.addEventListener('keydown', onKeyCapture, true);
+    return () => window.removeEventListener('keydown', onKeyCapture, true);
+  }, [open, allowCreate, value]);
+
+  useEffect(() => {
+    if (!open) return;
     updateMenuPosition();
     setHighlightIdx(0);
     setHasNavigated(false);

@@ -120,11 +120,13 @@ export default function App() {
     item: ScheduledTransaction | null;
     defaultAccountId: number | null;
     defaultPreset: 'paycheck' | 'bill' | null;
+    defaultDate?: string | null;
   }>({
     opened: false,
     item: null,
     defaultAccountId: null,
     defaultPreset: null,
+    defaultDate: null,
   });
 
   const handleAccountFileDrop = (accountId: number, file: File) => {
@@ -515,13 +517,15 @@ export default function App() {
                   <ScheduledPage
                     scheduled={scheduled}
                     accounts={accounts}
-                    onAddScheduled={(preset) =>
+                    refreshKey={refreshKey}
+                    onAddScheduled={(preset, defaultDate) =>
                       setSchedModal({
                         opened: true,
                         item: null,
                         defaultAccountId:
                           accounts.find((a) => a.closed === 0 && a.on_budget === 1)?.id || accounts[0]?.id || null,
                         defaultPreset: preset ?? null,
+                        defaultDate: defaultDate ?? null,
                       })
                     }
                     onEditScheduled={(item) =>
@@ -530,8 +534,10 @@ export default function App() {
                         item,
                         defaultAccountId: item.account_id,
                         defaultPreset: null,
+                        defaultDate: null,
                       })
                     }
+                    onEditTransaction={editTransaction}
                     onDataChanged={handleDataChanged}
                   />
                 )}
@@ -635,6 +641,7 @@ export default function App() {
             item={schedModal.item}
             defaultAccountId={schedModal.defaultAccountId}
             defaultPreset={schedModal.defaultPreset}
+            defaultDate={schedModal.defaultDate}
             accounts={accounts}
             categoryGroups={categoryGroups}
             payees={payees}
@@ -644,6 +651,7 @@ export default function App() {
                 item: null,
                 defaultAccountId: null,
                 defaultPreset: null,
+                defaultDate: null,
               })
             }
             onSaved={handleDataChanged}

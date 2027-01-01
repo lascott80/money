@@ -97,7 +97,7 @@ export function expandOccurrencesInRange(
     if (!item.active) continue;
     let cursor: string | null = item.next_date;
     let guard = 0;
-    while (cursor && cursor <= endDate && guard < 60) {
+    while (cursor && cursor <= endDate && guard < 200) {
       if (cursor >= startDate) {
         results.push({ item, date: cursor });
       }
@@ -142,4 +142,12 @@ export function addDaysISO(days: number): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+export function daysBetweenISO(fromISO: string, toISO: string): number {
+  const [fy, fm, fd] = fromISO.split('-').map(Number);
+  const [ty, tm, td] = toISO.split('-').map(Number);
+  const t0 = Date.UTC(fy, fm - 1, fd);
+  const t1 = Date.UTC(ty, tm - 1, td);
+  return Math.round((t1 - t0) / 86_400_000);
 }

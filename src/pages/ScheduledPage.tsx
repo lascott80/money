@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -6,13 +6,17 @@ import {
   Calendar,
   CalendarClock,
   Check,
+  CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   List,
   Pencil,
   Plus,
   Search,
   SkipForward,
+  Sparkles,
   Trash2,
   TrendingUp,
   X,
@@ -30,28 +34,72 @@ import {
 } from '../lib/format';
 import {
   addDaysISO,
+  daysBetweenISO,
   expandOccurrencesInRange,
   formatFrequency,
   monthlyEquivalentCents,
 } from '../lib/schedule';
-import type { Account, ScheduledTransaction } from '../lib/types';
+import type { Account, ScheduledTransaction, Transaction } from '../lib/types';
 import { useUndo } from '../context/UndoContext';
 import { PayeeLogo } from '../components/BrandLogo';
 import { EmptyState, HeroAmount } from '../components/VisualPrimitives';
 
+/** Compact currency formatter for tight calendar chips — never drops sign, omits .00 on exact whole dollars */
+function formatChipCurrency(cents: number, prefixSign: '+' | '−' | '' = ''): string {
+  const abs = Math.abs(cents);
+  if (abs >= 10_000_000) {
+    // >= $100,000 -> $125k
+    return `${prefixSign}$${(abs / 100_000).toFixed(abs >= 100_000_000 ? 0 : 1).replace(/\.0$/, '')}k`;
+  }
+  const dollars = abs / 100;
+  if (abs % 100 === 0) {
+    return `${prefixSign}$${dollars.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+  }
+  if (abs >= 100_000) {
+    // >= $1,000 with cents -> round to whole dollar on tiny calendar chip (full cents shown in inspector/tooltip)
+    return `${prefixSign}$${Math.round(dollars).toLocaleString('en-US')}`;
+  }
+  return `${prefixSign}$${dollars.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function formatFullWeekdayDate(iso: string, todayISO: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  const label = dt.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+  if (iso === todayISO) return `${label} · Today`;
+  return label;
+}
+
+function stepDayISO(iso: string, addDays = 1): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + addDays));
+  return dt.toISOString().slice(0, 10);
+}
+
 interface ScheduledPageProps {
   scheduled: ScheduledTransaction[];
   accounts: Account[];
-  onAddScheduled: (preset?: 'paycheck' | 'bill') => void;
+  refreshKey?: number;
+  onAddScheduled: (preset?: 'paycheck' | 'bill', defaultDate?: string) => void;
   onEditScheduled: (item: ScheduledTransaction) => void;
+  onEditTransaction?: (tx: Transaction) => void;
   onDataChanged: () => void;
 }
 
 export function ScheduledPage({
   scheduled,
   accounts,
+  refreshKey = 0,
   onAddScheduled,
   onEditScheduled,
+  onEditTransaction,
   onDataChanged,
 }: ScheduledPageProps) {
   const { showToast } = useUndo();
@@ -61,8 +109,32 @@ export function ScheduledPage({
   const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const [calMonth, setCalMonth] = useState(getCurrentMonth);
   const [selectedCalDate, setSelectedCalDate] = useState<string | null>(getTodayISO);
+  const [runwayDays, setRunwayDays] = useState<30 | 60 | 90>(30);
+  const [runwayCollapsed, setRunwayCollapsed] = useState(false);
+  const [hoverRunwayIdx, setHoverRunwayIdx] = useState<number | null>(null);
+  const [showPostedOnCal, setShowPostedOnCal] = useState(true);
+  const [monthPostedTxs, setMonthPostedTxs] = useState<Transaction[]>([]);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [approvingAll, setApprovingAll] = useState(false);
+
+  // Fetch posted transactions for the viewed calendar month so past days remain rich & complete
+  useEffect(() => {
+    if (viewMode !== 'calendar' || !showPostedOnCal) return;
+    let cancelled = false;
+    const params = new URLSearchParams({ month: calMonth, limit: '500' });
+    if (accountFilter) params.set('account_id', accountFilter);
+    api
+      .get<{ transactions: Transaction[] }>(`/api/transactions?${params.toString()}`)
+      .then((res) => {
+        if (!cancelled) setMonthPostedTxs(res.transactions || []);
+      })
+      .catch(() => {
+        if (!cancelled) setMonthPostedTxs([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewMode, showPostedOnCal, calMonth, accountFilter, refreshKey, scheduled]);
 
   // Touch swipe-right-to-approve state for Scheduled list rows
   const [swipeState, setSwipeState] = useState<{ id: number; offsetX: number } | null>(null);
@@ -254,7 +326,12 @@ export function ScheduledPage({
             )}
             <button
               type="button"
-              onClick={() => onAddScheduled()}
+              onClick={() =>
+                onAddScheduled(
+                  undefined,
+                  viewMode === 'calendar' && selectedCalDate ? selectedCalDate : undefined
+                )
+              }
               className="h-9 px-3.5 rounded-xl bg-money-primary hover:bg-money-primary-hover text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" />
@@ -262,39 +339,38 @@ export function ScheduledPage({
             </button>
           </div>
         </div>
+      </header>
 
-        {/* Monthly Recurring Cash Flow KPI Strip: Hero Net + 2-up on iPhone (< sm), 3-up on sm+ */}
+      {/* Unified Scrollable Workspace (prevents pinned KPI + filter bars from clipping the Runway & Calendar) */}
+      <div className="flex-1 overflow-y-auto px-3 sm:px-5 md:px-6 py-3 sm:py-4 space-y-3">
+        {/* Monthly Recurring Cash Flow KPI Strip */}
         {scheduled.length > 0 && (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3 mt-3 pt-3 border-t border-money-divider">
-            <div className="px-3 py-2 rounded-xl bg-money-inset border border-money-line">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3">
+            <div className="money-card px-3.5 py-2.5 rounded-xl bg-money-paper border border-money-line">
               <div className="text-[10px] font-bold uppercase tracking-wider text-money-muted">
-                Monthly Paychecks
+                Avg Monthly Paychecks
               </div>
               <div
                 className={`text-sm sm:text-base font-extrabold tabular-nums mt-0.5 ${
-                  monthlyIncome > 0
-                    ? 'text-money-positive-ink'
-                    : 'text-money-muted'
+                  monthlyIncome > 0 ? 'text-money-positive-ink' : 'text-money-muted'
                 }`}
               >
                 {monthlyIncome > 0 ? `+${formatCurrency(monthlyIncome)}` : formatCurrency(0)}
               </div>
             </div>
-            <div className="px-3 py-2 rounded-xl bg-money-inset border border-money-line">
+            <div className="money-card px-3.5 py-2.5 rounded-xl bg-money-paper border border-money-line">
               <div className="text-[10px] font-bold uppercase tracking-wider text-money-muted">
-                Monthly Bills
+                Avg Monthly Bills
               </div>
               <div
                 className={`text-sm sm:text-base font-extrabold tabular-nums mt-0.5 ${
-                  monthlyBills > 0
-                    ? 'text-money-ink'
-                    : 'text-money-muted'
+                  monthlyBills > 0 ? 'text-money-ink' : 'text-money-muted'
                 }`}
               >
                 {monthlyBills > 0 ? `−${formatCurrency(monthlyBills)}` : formatCurrency(0)}
               </div>
             </div>
-            <div className="col-span-2 sm:col-span-1 px-3 py-2 rounded-xl bg-money-inset border border-money-line flex sm:block items-center justify-between">
+            <div className="money-card col-span-2 sm:col-span-1 px-3.5 py-2.5 rounded-xl bg-money-paper border border-money-line flex sm:block items-center justify-between">
               <div className="text-[10px] font-bold uppercase tracking-wider text-money-muted">
                 Recurring Net / Mo
               </div>
@@ -316,99 +392,97 @@ export function ScheduledPage({
             </div>
           </div>
         )}
-      </header>
 
-      {/* Filter Tabs & Search Toolbar */}
-      <div className="shrink-0 px-3 sm:px-5 md:px-6 pt-2.5 pb-1 flex flex-wrap items-center justify-between gap-2">
-        <div className="no-scrollbar inline-flex items-center p-0.5 rounded-xl bg-money-inset border border-money-line overflow-x-auto max-w-full">
-          {(
-            [
-              { id: 'all', label: 'All', count: scheduled.length },
-              { id: 'due', label: 'Due', count: counts.due },
-              { id: 'paychecks', label: 'Paychecks', count: counts.paychecks },
-              { id: 'bills', label: 'Bills', count: counts.bills },
-              { id: 'transfers', label: 'Transfers', count: counts.transfers },
-            ] as const
-          ).map((t) => {
-            const active = filterTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setFilterTab(t.id)}
-                className={`px-2.5 py-1 rounded-[9px] text-[11px] font-semibold whitespace-nowrap transition flex items-center gap-1 cursor-pointer ${
-                  active
-                    ? t.id === 'due'
-                      ? 'bg-money-caution text-white shadow-2xs'
-                      : 'bg-money-elevated text-money-ink shadow-2xs'
-                    : 'text-money-muted hover:text-money-ink'
-                }`}
-              >
-                <span>{t.label}</span>
-                {t.count > 0 && (
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
-                      active
-                        ? t.id === 'due'
-                          ? 'bg-white/25 text-white'
-                          : 'bg-money-accent-soft text-money-accent'
-                        : t.id === 'due'
-                          ? 'bg-money-caution-soft text-money-caution-ink'
-                          : 'bg-money-paper text-money-muted'
-                    }`}
-                  >
-                    {t.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        {/* Filter Tabs & Search Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="no-scrollbar inline-flex items-center p-0.5 rounded-xl bg-money-inset border border-money-line overflow-x-auto max-w-full">
+            {(
+              [
+                { id: 'all', label: 'All', count: scheduled.length },
+                { id: 'due', label: 'Due', count: counts.due },
+                { id: 'paychecks', label: 'Paychecks', count: counts.paychecks },
+                { id: 'bills', label: 'Bills', count: counts.bills },
+                { id: 'transfers', label: 'Transfers', count: counts.transfers },
+              ] as const
+            ).map((t) => {
+              const active = filterTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setFilterTab(t.id)}
+                  className={`px-2.5 py-1 rounded-[9px] text-[11px] font-semibold whitespace-nowrap transition flex items-center gap-1 cursor-pointer ${
+                    active
+                      ? t.id === 'due'
+                        ? 'bg-money-caution text-white shadow-2xs'
+                        : 'bg-money-elevated text-money-ink shadow-2xs'
+                      : 'text-money-muted hover:text-money-ink'
+                  }`}
+                >
+                  <span>{t.label}</span>
+                  {t.count > 0 && (
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                        active
+                          ? t.id === 'due'
+                            ? 'bg-white/25 text-white'
+                            : 'bg-money-accent-soft text-money-accent'
+                          : t.id === 'due'
+                            ? 'bg-money-caution-soft text-money-caution-ink'
+                            : 'bg-money-paper text-money-muted'
+                      }`}
+                    >
+                      {t.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
 
-        <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
-          {accounts.length > 1 && (
-            <select
-              value={accountFilter}
-              onChange={(e) => setAccountFilter(e.target.value)}
-              className="hidden sm:block px-2.5 py-1.5 rounded-xl bg-money-paper border border-money-line text-xs outline-none focus:border-money-focus"
-            >
-              <option value="">All Accounts</option>
-              {accounts
-                .filter((a) => a.closed === 0)
-                .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-            </select>
-          )}
-          <div className="relative flex-1 sm:w-52">
-            <Search className="w-3.5 h-3.5 text-money-muted absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="Filter scheduled..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-8 pr-7 py-1.5 rounded-xl bg-money-paper border border-money-line text-xs outline-none focus:border-money-focus"
-            />
-            {search && (
-              <button
-                onClick={() => setSearch('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-money-muted hover:text-money-ink cursor-pointer"
+          <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+            {accounts.length > 1 && (
+              <select
+                value={accountFilter}
+                onChange={(e) => setAccountFilter(e.target.value)}
+                className="hidden sm:block px-2.5 py-1.5 rounded-xl bg-money-paper border border-money-line text-xs outline-none focus:border-money-focus"
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
+                <option value="">All Accounts</option>
+                {accounts
+                  .filter((a) => a.closed === 0)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+              </select>
             )}
+            <div className="relative flex-1 sm:w-52">
+              <Search className="w-3.5 h-3.5 text-money-muted absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Filter scheduled..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full pl-8 pr-7 py-1.5 rounded-xl bg-money-paper border border-money-line text-xs outline-none focus:border-money-focus"
+              />
+              {search && (
+                <button
+                  onClick={() => setSearch('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-money-muted hover:text-money-ink cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* Framed Scheduled List or Calendar & 30-Day Cash-Flow Runway */}
-      <div className="flex-1 overflow-y-auto px-3 sm:px-4 md:px-6 py-2.5 sm:py-3">
         {viewMode === 'calendar' ? (
           (() => {
             const todayISO = getTodayISO();
-            const in30dISO = addDaysISO(30);
+            const horizonEndISO = addDaysISO(runwayDays);
+            const { start: mStart, end: mEnd } = getMonthRange(calMonth);
 
             const openAccs = accounts.filter((a) => a.closed === 0);
             const targetAccs = accountFilter
@@ -417,37 +491,77 @@ export function ScheduledPage({
             const targetAccIds = new Set(targetAccs.map((a) => a.id));
             const startCash = targetAccs.reduce((sum, a) => sum + a.balance, 0);
 
-            const runwayOccs = expandOccurrencesInRange(filtered, '1970-01-01', in30dISO);
-            const dailyPoints: Array<{ date: string; balance: number; delta: number }> = [];
+            // Project cash balance from today through max(horizonEndISO, mEnd), capped at 400 days
+            const maxProjectionCap = addDaysISO(400);
+            const projectionEndISO =
+              mEnd > horizonEndISO
+                ? mEnd <= maxProjectionCap
+                  ? mEnd
+                  : maxProjectionCap
+                : horizonEndISO;
+
+            const allProjectionOccs = expandOccurrencesInRange(
+              accountFilter
+                ? scheduled.filter(
+                    (s) =>
+                      s.account_id === Number(accountFilter) ||
+                      s.transfer_account_id === Number(accountFilter)
+                  )
+                : scheduled,
+              '1970-01-01',
+              projectionEndISO
+            );
+
+            const projectedBalanceByDate = new Map<string, number>();
+            const dailyPoints: Array<{
+              date: string;
+              balance: number;
+              delta: number;
+              items: ScheduledTransaction[];
+            }> = [];
+
+            const totalDaysToProject = Math.max(
+              runwayDays,
+              Math.min(400, Math.max(0, daysBetweenISO(todayISO, projectionEndISO)))
+            );
+
             let running = startCash;
-            for (let d = 0; d <= 30; d++) {
-              const dt = addDaysISO(d);
+            for (let d = 0; d <= totalDaysToProject; d++) {
+              const dt = stepDayISO(todayISO, d);
               let dayDelta = 0;
-              for (const occ of runwayOccs) {
+              const dayMatchedItems: ScheduledTransaction[] = [];
+              for (const occ of allProjectionOccs) {
                 const matchDay = d === 0 ? occ.date <= todayISO : occ.date === dt;
                 if (!matchDay) continue;
                 const it = occ.item;
+                let touched = false;
                 if (targetAccIds.has(it.account_id)) {
                   dayDelta += it.amount;
+                  touched = true;
                 }
                 if (it.transfer_account_id && targetAccIds.has(it.transfer_account_id)) {
                   dayDelta -= it.amount;
+                  touched = true;
                 }
+                if (touched) dayMatchedItems.push(it);
               }
               running += dayDelta;
-              dailyPoints.push({ date: dt, balance: running, delta: dayDelta });
+              projectedBalanceByDate.set(dt, running);
+              if (d <= runwayDays) {
+                dailyPoints.push({ date: dt, balance: running, delta: dayDelta, items: dayMatchedItems });
+              }
             }
 
             const endCash = dailyPoints[dailyPoints.length - 1]?.balance ?? startCash;
             const lowestPoint = dailyPoints.reduce(
               (min, p) => (p.balance < min.balance ? p : min),
-              dailyPoints[0] ?? { date: todayISO, balance: startCash, delta: 0 }
+              dailyPoints[0] ?? { date: todayISO, balance: startCash, delta: 0, items: [] }
             );
-            const maxBal = Math.max(...dailyPoints.map((p) => p.balance), 100);
+            const maxBal = Math.max(...dailyPoints.map((p) => p.balance), startCash + 100);
             const minBal = Math.min(...dailyPoints.map((p) => p.balance), 0);
             const span = Math.max(100, maxBal - minBal);
-            const svgW = 600;
-            const svgH = 120;
+            const svgW = 640;
+            const svgH = 104;
             const coords = dailyPoints.map((p, idx) => {
               const x = (idx / Math.max(1, dailyPoints.length - 1)) * svgW;
               const y = svgH - 12 - ((p.balance - minBal) / span) * (svgH - 24);
@@ -457,15 +571,85 @@ export function ScheduledPage({
               .map((c, idx) => `${idx === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`)
               .join(' ');
             const areaPath = `${linePath} L${svgW},${svgH} L0,${svgH} Z`;
+            const zeroY = svgH - 12 - ((0 - minBal) / span) * (svgH - 24);
             const lowRisk = lowestPoint.balance < 0;
+            const activeScrub =
+              hoverRunwayIdx !== null && coords[hoverRunwayIdx] ? coords[hoverRunwayIdx] : null;
 
-            const { start: mStart, end: mEnd } = getMonthRange(calMonth);
+            // Viewed-month scheduled occurrences (respecting filter tabs & search)
             const monthOccs = expandOccurrencesInRange(filtered, mStart, mEnd);
             const occsByDate = new Map<string, ScheduledTransaction[]>();
+            let monthInflowCents = 0;
+            let monthBillCents = 0;
+            let monthPaycheckCount = 0;
+            let monthBillCount = 0;
+            const paycheckOccurrencesByItem = new Map<number, { count: number; freq: string; amount: number }>();
+
             for (const o of monthOccs) {
               const arr = occsByDate.get(o.date) || [];
               arr.push(o.item);
               occsByDate.set(o.date, arr);
+
+              if (isPaycheck(o.item)) {
+                monthInflowCents += Math.abs(o.item.amount);
+                monthPaycheckCount++;
+                const prev = paycheckOccurrencesByItem.get(o.item.id);
+                paycheckOccurrencesByItem.set(o.item.id, {
+                  count: (prev?.count ?? 0) + 1,
+                  freq: o.item.frequency,
+                  amount: Math.abs(o.item.amount),
+                });
+              } else if (isBill(o.item)) {
+                monthBillCents += Math.abs(o.item.amount);
+                monthBillCount++;
+              }
+            }
+
+            const monthNetCents = monthInflowCents - monthBillCents;
+
+            // Detect bonus 3-paycheck (biweekly) or 5-paycheck (weekly) month
+            let bonusPaycheckLabel: string | null = null;
+            for (const info of paycheckOccurrencesByItem.values()) {
+              if (info.freq === 'biweekly' && info.count >= 3) {
+                bonusPaycheckLabel = `${info.count}-Paycheck Month (+${formatChipCurrency(info.amount)} extra)`;
+                break;
+              }
+              if (info.freq === 'weekly' && info.count >= 5) {
+                bonusPaycheckLabel = `${info.count}-Paycheck Month (+${formatChipCurrency(info.amount)} extra)`;
+                break;
+              }
+            }
+
+            // Viewed-month posted transactions (when Show Posted is toggled on)
+            const qLower = search.trim().toLowerCase();
+            const filteredPostedTxs = showPostedOnCal
+              ? monthPostedTxs.filter((tx) => {
+                  if (tx.payee === 'Starting Balance' || tx.payee === 'Reconciliation Balance Adjustment') {
+                    return false;
+                  }
+                  if (filterTab === 'due') return false;
+                  if (filterTab === 'paychecks' && !(tx.is_income === 1 || (!tx.transfer_account_id && tx.amount > 0))) {
+                    return false;
+                  }
+                  if (filterTab === 'bills' && (tx.transfer_account_id || tx.is_income === 1 || tx.amount >= 0)) {
+                    return false;
+                  }
+                  if (filterTab === 'transfers' && !tx.transfer_account_id) return false;
+                  // Deduplicate mirrored transfer pair when viewing All Accounts (keep outflow side)
+                  if (!accountFilter && tx.transfer_account_id && tx.amount > 0) return false;
+                  if (qLower) {
+                    const hay = `${tx.payee || ''} ${tx.account_name || ''} ${tx.category_name || ''} ${tx.memo || ''}`.toLowerCase();
+                    if (!hay.includes(qLower)) return false;
+                  }
+                  return true;
+                })
+              : [];
+
+            const postedByDate = new Map<string, Transaction[]>();
+            for (const tx of filteredPostedTxs) {
+              const arr = postedByDate.get(tx.date) || [];
+              arr.push(tx);
+              postedByDate.set(tx.date, arr);
             }
 
             const [cy, cm] = calMonth.split('-').map(Number);
@@ -476,83 +660,224 @@ export function ScheduledPage({
             for (let d = 1; d <= daysInMonth; d++) {
               cells.push(`${calMonth}-${String(d).padStart(2, '0')}`);
             }
+            // Pad trailing empty cells to complete final week row cleanly
+            while (cells.length % 7 !== 0) cells.push(null);
 
-            const activeDayItems = selectedCalDate ? occsByDate.get(selectedCalDate) || [] : [];
+            const activeDayScheduled = selectedCalDate ? occsByDate.get(selectedCalDate) || [] : [];
+            const activeDayPosted = selectedCalDate ? postedByDate.get(selectedCalDate) || [] : [];
+            const activeDayProjectedCash =
+              selectedCalDate && projectedBalanceByDate.has(selectedCalDate)
+                ? projectedBalanceByDate.get(selectedCalDate)!
+                : null;
+
+            const selectDateAndSyncMonth = (iso: string) => {
+              const ym = iso.slice(0, 7);
+              if (ym !== calMonth) setCalMonth(ym);
+              setSelectedCalDate(iso);
+            };
 
             return (
-              <div className="space-y-4 pb-4">
-                {/* 30-Day Cash-Flow Runway Card */}
-                <section className="money-card rounded-2xl bg-money-paper border border-money-line p-4 sm:p-5 space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-money-muted">
-                        <TrendingUp className="w-3.5 h-3.5 text-money-accent" />
-                        30-Day Cash-Flow Runway ({accountFilter ? targetAccs[0]?.name : 'Liquid Cash'})
+              <div className="space-y-3.5 pb-4">
+                {/* Interactive Cash-Flow Runway Card (30d / 60d / 90d, collapsible) */}
+                <section className="money-card rounded-2xl bg-money-paper border border-money-line p-3.5 sm:p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-money-muted">
+                          <TrendingUp className="w-3.5 h-3.5 text-money-accent" />
+                          {runwayDays}-Day Cash-Flow Runway ({accountFilter ? targetAccs[0]?.name : 'Liquid Cash'})
+                        </span>
+                        <div className="inline-flex items-center p-0.5 rounded-lg bg-money-inset border border-money-line">
+                          {([30, 60, 90] as const).map((h) => (
+                            <button
+                              key={h}
+                              type="button"
+                              onClick={() => {
+                                setRunwayDays(h);
+                                setHoverRunwayIdx(null);
+                              }}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold tabular-nums transition cursor-pointer ${
+                                runwayDays === h
+                                  ? 'bg-money-elevated text-money-ink shadow-2xs'
+                                  : 'text-money-muted hover:text-money-ink'
+                              }`}
+                            >
+                              {h}d
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                      <div className="mt-1 flex flex-wrap items-baseline gap-3">
+
+                      <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
                         <span className="text-xl sm:text-2xl font-extrabold tabular-nums text-money-ink">
-                          <HeroAmount cents={endCash} />
+                          <HeroAmount cents={activeScrub ? activeScrub.balance : endCash} />
                         </span>
-                        <span className="text-xs text-money-muted tabular-nums">
-                          projected in 30d (from {formatCurrency(startCash)} today)
-                        </span>
+                        {activeScrub ? (
+                          <span className="text-xs font-semibold text-money-accent tabular-nums">
+                            on {formatFullWeekdayDate(activeScrub.date, todayISO)}
+                            {activeScrub.delta !== 0 && (
+                              <span
+                                className={`ml-1.5 font-bold ${
+                                  activeScrub.delta > 0 ? 'text-money-positive-ink' : 'text-money-danger-ink'
+                                }`}
+                              >
+                                ({activeScrub.delta > 0 ? '+' : '−'}
+                                {formatCurrency(Math.abs(activeScrub.delta))})
+                              </span>
+                            )}
+                            {activeScrub.items.length > 0 && (
+                              <span className="ml-1.5 text-money-muted font-medium">
+                                · {activeScrub.items.map((i) => i.payee || 'Scheduled').slice(0, 2).join(', ')}
+                              </span>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-money-muted tabular-nums">
+                            projected in {runwayDays}d (from {formatCurrency(startCash)} today)
+                          </span>
+                        )}
                       </div>
                     </div>
 
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => selectDateAndSyncMonth(lowestPoint.date)}
+                        title="Jump calendar to lowest balance date"
+                        className={`px-3 py-1.5 rounded-xl border text-left text-xs tabular-nums transition cursor-pointer ${
+                          lowRisk
+                            ? 'bg-money-danger-soft border-money-danger/30 text-money-danger-ink font-bold'
+                            : 'bg-money-inset hover:bg-money-field border-money-line text-money-ink'
+                        }`}
+                      >
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-money-muted flex items-center gap-1">
+                          {lowRisk && <AlertTriangle className="w-3 h-3 text-money-danger-ink" />}
+                          {runwayDays}d Low Point
+                        </div>
+                        <div className="font-bold">
+                          {formatCurrency(lowestPoint.balance)} · {formatDateShort(lowestPoint.date)}
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setRunwayCollapsed((c) => !c)}
+                        title={runwayCollapsed ? 'Expand runway chart' : 'Collapse runway chart'}
+                        className="h-9 px-2.5 rounded-xl border border-money-line bg-money-inset hover:bg-money-field text-money-muted hover:text-money-ink text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {runwayCollapsed ? (
+                          <>
+                            <ChevronDown className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Chart</span>
+                          </>
+                        ) : (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {!runwayCollapsed && (
                     <div
-                      className={`px-3 py-1.5 rounded-xl border text-xs tabular-nums ${
-                        lowRisk
-                          ? 'bg-money-danger-soft border-money-danger/30 text-money-danger-ink font-bold'
-                          : 'bg-money-inset border-money-line text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200'
-                      }`}
+                      className="relative h-24 w-full select-none cursor-crosshair"
+                      onMouseLeave={() => setHoverRunwayIdx(null)}
+                      onMouseMove={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        if (rect.width <= 0) return;
+                        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                        const idx = Math.round(ratio * (coords.length - 1));
+                        setHoverRunwayIdx(idx);
+                      }}
+                      onClick={() => {
+                        if (activeScrub) selectDateAndSyncMonth(activeScrub.date);
+                      }}
                     >
-                      <div className="text-[10px] font-bold uppercase tracking-wider opacity-80 flex items-center gap-1">
-                        {lowRisk && <AlertTriangle className="w-3 h-3" />}
-                        30d Low Point
-                      </div>
-                      <div className="font-bold">
-                        {formatCurrency(lowestPoint.balance)} on {formatDateShort(lowestPoint.date)}
-                      </div>
-                    </div>
-                  </div>
+                      <svg
+                        viewBox={`0 0 ${svgW} ${svgH}`}
+                        preserveAspectRatio="none"
+                        className="w-full h-full overflow-visible"
+                      >
+                        <defs>
+                          <linearGradient id="runwayFill" x1="0" y1="0" x2="0" y2="1">
+                            <stop
+                              offset="0%"
+                              stopColor={lowRisk ? '#e11d48' : '#2a59a2'}
+                              stopOpacity="0.24"
+                            />
+                            <stop
+                              offset="100%"
+                              stopColor={lowRisk ? '#e11d48' : '#2a59a2'}
+                              stopOpacity="0.02"
+                            />
+                          </linearGradient>
+                        </defs>
+                        {minBal <= 0 && zeroY >= 4 && zeroY <= svgH - 4 && (
+                          <line
+                            x1={0}
+                            y1={zeroY}
+                            x2={svgW}
+                            y2={zeroY}
+                            stroke="var(--money-danger)"
+                            strokeOpacity="0.45"
+                            strokeWidth="1"
+                            strokeDasharray="4 4"
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        )}
+                        <path d={areaPath} fill="url(#runwayFill)" />
+                        <path
+                          d={linePath}
+                          fill="none"
+                          stroke={lowRisk ? 'var(--money-danger)' : 'var(--money-primary)'}
+                          strokeWidth="2.25"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        {activeScrub && (
+                          <line
+                            x1={activeScrub.x}
+                            y1={4}
+                            x2={activeScrub.x}
+                            y2={svgH - 4}
+                            stroke="var(--money-focus)"
+                            strokeOpacity="0.55"
+                            strokeWidth="1.25"
+                            strokeDasharray="3 3"
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        )}
+                      </svg>
 
-                  <div className="h-28 w-full">
-                    <svg
-                      viewBox={`0 0 ${svgW} ${svgH}`}
-                      preserveAspectRatio="none"
-                      className="w-full h-full overflow-visible"
-                    >
-                      <defs>
-                        <linearGradient id="runwayFill" x1="0" y1="0" x2="0" y2="1">
-                          <stop
-                            offset="0%"
-                            stopColor={lowRisk ? '#e11d48' : '#2a59a2'}
-                            stopOpacity="0.24"
+                      {/* Crisp circular event markers & active scrub dot (HTML overlay avoids preserveAspectRatio distortion) */}
+                      {coords.map((pt, idx) => {
+                        if (pt.delta === 0 && hoverRunwayIdx !== idx) return null;
+                        const leftPct = `${(idx / Math.max(1, coords.length - 1)) * 100}%`;
+                        const topPct = `${(pt.y / svgH) * 100}%`;
+                        const isHovered = hoverRunwayIdx === idx;
+                        return (
+                          <span
+                            key={pt.date}
+                            style={{ left: leftPct, top: topPct }}
+                            className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full transition-transform ${
+                              isHovered
+                                ? 'h-3 w-3 ring-4 ring-money-focus/25 bg-money-primary scale-110'
+                                : pt.delta > 0
+                                  ? 'h-2 w-2 bg-money-positive ring-2 ring-money-paper'
+                                  : 'h-2 w-2 bg-money-primary ring-2 ring-money-paper'
+                            }`}
                           />
-                          <stop
-                            offset="100%"
-                            stopColor={lowRisk ? '#e11d48' : '#2a59a2'}
-                            stopOpacity="0.02"
-                          />
-                        </linearGradient>
-                      </defs>
-                      <path d={areaPath} fill="url(#runwayFill)" />
-                      <path
-                        d={linePath}
-                        fill="none"
-                        stroke={lowRisk ? 'var(--money-danger)' : 'var(--money-primary)'}
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </section>
 
-                {/* Monthly Bill & Payday Calendar Grid */}
-                <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.6fr)_minmax(280px,1fr)] gap-4 items-start">
+                {/* Monthly Bill & Payday Calendar Grid + Right Inspector & Timeline */}
+                <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.72fr)_minmax(310px,1fr)] gap-3.5 items-start">
                   <section className="money-card rounded-2xl bg-money-paper border border-money-line overflow-hidden">
-                    <div className="px-4 py-3 bg-money-inset border-b border-money-line flex items-center justify-between">
+                    {/* Calendar Header + Viewed-Month Cash-Flow Scoreboard */}
+                    <div className="px-3.5 sm:px-4 py-2.5 bg-money-inset border-b border-money-line flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
@@ -562,7 +887,7 @@ export function ScheduledPage({
                         >
                           <ChevronLeft className="w-4 h-4 text-money-accent" />
                         </button>
-                        <span className="min-w-[140px] text-center text-sm font-extrabold">
+                        <span className="min-w-[132px] text-center text-sm font-extrabold text-money-ink">
                           {formatMonthLabel(calMonth)}
                         </span>
                         <button
@@ -573,151 +898,537 @@ export function ScheduledPage({
                         >
                           <ChevronRight className="w-4 h-4 text-money-accent" />
                         </button>
+                        {(calMonth !== getCurrentMonth() || selectedCalDate !== todayISO) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCalMonth(getCurrentMonth());
+                              setSelectedCalDate(todayISO);
+                            }}
+                            className="ml-1 px-2.5 py-1 rounded-lg bg-money-accent-soft text-money-accent text-xs font-bold cursor-pointer"
+                          >
+                            Today
+                          </button>
+                        )}
                       </div>
-                      {calMonth !== getCurrentMonth() && (
+
+                      {/* Actual Month Totals + Bonus Paycheck Badge + Show Posted Toggle */}
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {bonusPaycheckLabel && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-money-positive-soft text-money-positive-ink font-bold">
+                            <Sparkles className="w-3 h-3" />
+                            {bonusPaycheckLabel}
+                          </span>
+                        )}
+                        <span className="px-2 py-0.5 rounded-lg bg-money-paper border border-money-line font-semibold tabular-nums text-money-muted">
+                          In{' '}
+                          <strong className="text-money-positive-ink">
+                            +{formatChipCurrency(monthInflowCents)}
+                          </strong>
+                          {monthPaycheckCount > 0 ? ` (${monthPaycheckCount})` : ''}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg bg-money-paper border border-money-line font-semibold tabular-nums text-money-muted">
+                          Bills{' '}
+                          <strong className="text-money-ink">
+                            {monthBillCents > 0 ? `−${formatChipCurrency(monthBillCents)}` : '$0'}
+                          </strong>
+                          {monthBillCount > 0 ? ` (${monthBillCount})` : ''}
+                        </span>
+                        <span className="hidden sm:inline-flex px-2 py-0.5 rounded-lg bg-money-paper border border-money-line font-semibold tabular-nums text-money-muted">
+                          Net{' '}
+                          <strong
+                            className={`ml-1 ${
+                              monthNetCents > 0
+                                ? 'text-money-positive-ink'
+                                : monthNetCents < 0
+                                  ? 'text-money-danger-ink'
+                                  : 'text-money-ink'
+                            }`}
+                          >
+                            {monthNetCents > 0
+                              ? `+${formatChipCurrency(monthNetCents)}`
+                              : monthNetCents < 0
+                                ? `−${formatChipCurrency(Math.abs(monthNetCents))}`
+                                : '$0'}
+                          </strong>
+                        </span>
                         <button
                           type="button"
-                          onClick={() => {
-                            setCalMonth(getCurrentMonth());
-                            setSelectedCalDate(todayISO);
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-money-accent-soft text-money-accent text-xs font-bold cursor-pointer"
+                          onClick={() => setShowPostedOnCal((v) => !v)}
+                          title="Overlay actual posted transactions on the calendar"
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border font-bold transition cursor-pointer ${
+                            showPostedOnCal
+                              ? 'bg-money-accent-soft border-money-focus/40 text-money-accent'
+                              : 'bg-money-paper border-money-line text-money-muted hover:text-money-ink'
+                          }`}
                         >
-                          Today
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>Posted</span>
+                          {showPostedOnCal && filteredPostedTxs.length > 0 && (
+                            <span className="tabular-nums">({filteredPostedTxs.length})</span>
+                          )}
                         </button>
-                      )}
+                      </div>
                     </div>
 
-                    <div className="grid grid-cols-7 border-b border-money-divider text-[10px] font-bold uppercase tracking-wider text-money-muted text-center py-2">
+                    <div className="grid grid-cols-7 border-b border-money-divider text-[10px] font-bold uppercase tracking-wider text-money-muted text-center py-1.5">
                       {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((w) => (
                         <span key={w}>{w}</span>
                       ))}
                     </div>
 
-                    <div className="grid grid-cols-7 divide-x divide-y divide-money-divider dark:divide-slate-800">
+                    <div className="grid grid-cols-7 divide-x divide-y divide-money-divider">
                       {cells.map((dt, idx) => {
                         if (!dt) {
-                          return <div key={`pad-${idx}`} className="min-h-18 sm:min-h-22 bg-money-field/40" />;
+                          return <div key={`pad-${idx}`} className="min-h-18 sm:min-h-23 bg-money-inset/35" />;
                         }
                         const dayNum = Number(dt.slice(8, 10));
-                        const dayItems = occsByDate.get(dt) || [];
+                        const dayScheduled = occsByDate.get(dt) || [];
+                        const dayPosted = postedByDate.get(dt) || [];
                         const isToday = dt === todayISO;
                         const isSelected = dt === selectedCalDate;
+                        const hasDue = dayScheduled.some((s) => s.is_due && s.next_date === dt);
+                        const dayProjBal =
+                          dt >= todayISO && (dayScheduled.length > 0 || isSelected)
+                            ? projectedBalanceByDate.get(dt) ?? null
+                            : null;
+                        const isNegativeDay = dayProjBal !== null && dayProjBal < 0;
+
+                        type CellEntry =
+                          | { kind: 'scheduled'; key: string; label: string; amount: number; isIncome: boolean; isTransfer: boolean; isDue: boolean }
+                          | { kind: 'posted'; key: string; label: string; amount: number; isIncome: boolean; isTransfer: boolean };
+
+                        const entries: CellEntry[] = [
+                          ...dayScheduled.map((it, i) => ({
+                            kind: 'scheduled' as const,
+                            key: `s-${it.id}-${i}`,
+                            label:
+                              it.payee ||
+                              (it.transfer_account_id
+                                ? `Xfer: ${it.transfer_account_name}`
+                                : isPaycheck(it)
+                                  ? 'Paycheck'
+                                  : 'Bill'),
+                            amount: it.amount,
+                            isIncome: isPaycheck(it),
+                            isTransfer: isTransfer(it),
+                            isDue: Boolean(it.is_due && it.next_date === dt),
+                          })),
+                          ...dayPosted.map((tx) => ({
+                            kind: 'posted' as const,
+                            key: `p-${tx.id}`,
+                            label:
+                              tx.payee ||
+                              (tx.transfer_account_id
+                                ? `Xfer: ${tx.transfer_account_name}`
+                                : tx.amount > 0
+                                  ? 'Inflow'
+                                  : 'Expense'),
+                            amount: tx.amount,
+                            isIncome: tx.is_income === 1 || (!tx.transfer_account_id && tx.amount > 0),
+                            isTransfer: Boolean(tx.transfer_account_id),
+                          })),
+                        ];
+
+                        const visibleEntries = entries.slice(0, 3);
+                        const hiddenCount = Math.max(0, entries.length - visibleEntries.length);
+
                         return (
-                          <button
+                          <div
                             key={dt}
-                            type="button"
+                            role="button"
+                            tabIndex={0}
                             onClick={() => setSelectedCalDate(dt)}
-                            className={`min-h-18 sm:min-h-22 p-1.5 text-left flex flex-col justify-between transition cursor-pointer ${
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setSelectedCalDate(dt);
+                              }
+                            }}
+                            className={`group/day relative min-h-18 sm:min-h-24 p-1.5 text-left flex flex-col justify-between transition cursor-pointer outline-none ${
                               isSelected
                                 ? 'bg-money-accent-soft/75 ring-2 ring-inset ring-money-focus'
-                                : 'hover:bg-money-field'
+                                : isNegativeDay
+                                  ? 'bg-money-danger-soft/35 hover:bg-money-danger-soft/55'
+                                  : 'hover:bg-money-inset/55'
                             }`}
                           >
-                            <span
-                              className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold tabular-nums ${
-                                isToday
-                                  ? 'bg-money-primary text-white'
-                                  : 'text-slate-700 dark:text-slate-200'
-                              }`}
-                            >
-                              {dayNum}
-                            </span>
+                            {/* Day number + Projected Balance / Hover Quick-Add + */}
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="inline-flex items-center gap-1">
+                                <span
+                                  className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold tabular-nums ${
+                                    isToday
+                                      ? 'bg-money-primary text-white shadow-2xs'
+                                      : 'text-money-ink'
+                                  }`}
+                                >
+                                  {dayNum}
+                                </span>
+                                {hasDue && (
+                                  <span
+                                    title="Due now"
+                                    className="h-2 w-2 rounded-full bg-money-caution shrink-0"
+                                  />
+                                )}
+                              </span>
 
-                            <div className="w-full space-y-0.5 mt-1 overflow-hidden">
-                              {dayItems.slice(0, 2).map((it, i) => {
-                                const inc = isPaycheck(it);
-                                return (
-                                  <div
-                                    key={`${it.id}-${i}`}
-                                    className={`px-1 py-0.5 rounded text-[10px] font-bold truncate tabular-nums ${
-                                      inc
-                                        ? 'bg-money-positive-soft text-money-positive-ink'
-                                        : 'bg-money-inset text-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                              <div className="flex items-center gap-1 min-w-0">
+                                {dayProjBal !== null && dayScheduled.length > 0 && (
+                                  <span
+                                    title={`Projected liquid balance: ${formatCurrency(dayProjBal)}`}
+                                    className={`hidden md:inline-block px-1 py-0.2 rounded text-[9.5px] font-bold tabular-nums truncate group-hover/day:hidden ${
+                                      dayProjBal < 0
+                                        ? 'bg-money-danger-soft text-money-danger-ink'
+                                        : 'text-money-muted'
                                     }`}
                                   >
-                                    <span className="hidden sm:inline">
-                                      {it.payee || (inc ? 'Paycheck' : 'Bill')}{' '}
+                                    {dayProjBal < 0
+                                      ? `−${formatChipCurrency(Math.abs(dayProjBal))}`
+                                      : formatChipCurrency(dayProjBal)}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedCalDate(dt);
+                                    onAddScheduled(undefined, dt);
+                                  }}
+                                  title={`Schedule bill or paycheck on ${formatDateShort(dt)}`}
+                                  aria-label={`Schedule on ${formatDateShort(dt)}`}
+                                  className="hidden sm:grid size-5 place-items-center rounded-md text-money-muted hover:text-money-accent hover:bg-money-paper border border-transparent hover:border-money-line opacity-0 group-hover/day:opacity-100 focus:opacity-100 transition cursor-pointer shrink-0"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Event Chips — 2-part flex row so Amount NEVER truncates to +$... */}
+                            <div className="w-full space-y-0.5 mt-1 min-w-0">
+                              {visibleEntries.map((entry) => {
+                                const sign: '+' | '−' = entry.amount >= 0 ? '+' : '−';
+                                const chipAmt = formatChipCurrency(Math.abs(entry.amount), sign);
+                                const isPosted = entry.kind === 'posted';
+                                return (
+                                  <div
+                                    key={entry.key}
+                                    title={`${isPosted ? 'Posted' : 'Scheduled'}: ${entry.label} (${sign}${formatCurrency(Math.abs(entry.amount))})`}
+                                    className={`px-1.5 py-0.5 rounded-md text-[10px] leading-tight flex items-center justify-between gap-1 ${
+                                      isPosted
+                                        ? entry.isIncome
+                                          ? 'bg-money-positive-soft/55 text-money-positive-ink/85 border border-money-positive/20'
+                                          : 'bg-money-inset/75 text-money-muted border border-money-line/70'
+                                        : entry.isDue
+                                          ? 'bg-money-caution-soft text-money-caution-ink font-bold ring-1 ring-inset ring-money-caution/35'
+                                          : entry.isIncome
+                                            ? 'bg-money-positive-soft text-money-positive-ink font-bold'
+                                            : 'bg-money-inset text-money-ink font-semibold border border-money-line/60'
+                                    }`}
+                                  >
+                                    <span className="hidden sm:inline truncate min-w-0">
+                                      {isPosted ? `✓ ${entry.label}` : entry.label}
                                     </span>
-                                    {inc ? '+' : '−'}
-                                    {formatCurrency(Math.abs(it.amount))}
+                                    <span className="font-extrabold tabular-nums shrink-0 mx-auto sm:mx-0">
+                                      {chipAmt}
+                                    </span>
                                   </div>
                                 );
                               })}
-                              {dayItems.length > 2 && (
+                              {hiddenCount > 0 && (
                                 <div className="text-[10px] font-bold text-money-accent pl-1">
-                                  +{dayItems.length - 2} more
+                                  +{hiddenCount} more
                                 </div>
                               )}
                             </div>
-                          </button>
+                          </div>
                         );
                       })}
                     </div>
                   </section>
 
-                  {/* Selected Day Inspector */}
-                  <section className="money-card rounded-2xl bg-money-paper border border-money-line overflow-hidden">
-                    <div className="px-4 py-3 bg-money-inset border-b border-money-line flex items-center justify-between">
-                      <span className="text-xs font-bold uppercase tracking-wider text-money-muted">
-                        {selectedCalDate ? formatDateShort(selectedCalDate) : 'Select a Day'}
-                      </span>
-                      <span className="text-xs font-semibold text-money-muted">
-                        {activeDayItems.length} scheduled
-                      </span>
-                    </div>
-                    {activeDayItems.length === 0 ? (
-                      <div className="p-6 text-center text-xs text-money-muted">
-                        No bills or paychecks scheduled for this date.
-                      </div>
-                    ) : (
-                      <div className="divide-y divide-money-divider dark:divide-slate-800">
-                        {activeDayItems.map((it, idx) => (
-                          <div
-                            key={`${it.id}-${idx}`}
-                            onClick={() => onEditScheduled(it)}
-                            className="px-4 py-3 flex items-center justify-between gap-2.5 hover:bg-money-field cursor-pointer"
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <PayeeLogo
-                                name={it.payee || 'Scheduled'}
-                                logoDomain={it.payee_logo_domain}
-                                isTransfer={Boolean(it.transfer_account_id)}
-                                size="sm"
-                              />
-                              <div className="min-w-0">
-                                <div className="text-sm font-semibold truncate">
-                                  {it.payee || 'Scheduled'}
-                                </div>
-                                <div className="text-[11px] text-money-muted truncate">
-                                  {it.account_name} · {formatFrequency(it.frequency, true)}
-                                </div>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span
-                                className={`text-xs font-bold tabular-nums ${
-                                  it.amount > 0 ? 'text-money-positive-ink' : ''
-                                }`}
+                  {/* Right Column: Selected Day Inspector + Full Month Timeline Agenda */}
+                  <div className="space-y-3.5">
+                    {/* Card 1: Selected Day Inspector */}
+                    <section className="money-card rounded-2xl bg-money-paper border border-money-line overflow-hidden">
+                      <div className="px-4 py-3 bg-money-inset border-b border-money-line flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold uppercase tracking-wider text-money-ink truncate">
+                            {selectedCalDate
+                              ? formatFullWeekdayDate(selectedCalDate, todayISO)
+                              : 'Select a Day'}
+                          </div>
+                          {activeDayProjectedCash !== null && (
+                            <div className="text-[11px] text-money-muted tabular-nums mt-0.5">
+                              Projected cash:{' '}
+                              <strong
+                                className={
+                                  activeDayProjectedCash < 0
+                                    ? 'text-money-danger-ink'
+                                    : 'text-money-ink'
+                                }
                               >
-                                {it.amount > 0
-                                  ? `+${formatCurrency(it.amount)}`
-                                  : `−${formatCurrency(Math.abs(it.amount))}`}
-                              </span>
+                                {formatCurrency(activeDayProjectedCash)}
+                              </strong>
+                            </div>
+                          )}
+                        </div>
+
+                        {selectedCalDate && (
+                          <button
+                            type="button"
+                            onClick={() => onAddScheduled(undefined, selectedCalDate)}
+                            className="h-7 px-2.5 rounded-lg bg-money-primary hover:bg-money-primary-hover text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-2xs cursor-pointer shrink-0"
+                          >
+                            <Plus className="w-3 h-3" />
+                            Schedule
+                          </button>
+                        )}
+                      </div>
+
+                      {activeDayScheduled.length === 0 && activeDayPosted.length === 0 ? (
+                        <div className="p-5 text-center space-y-3">
+                          <p className="text-xs text-money-muted">
+                            Nothing scheduled{showPostedOnCal ? ' or posted' : ''} on{' '}
+                            {selectedCalDate ? formatDateShort(selectedCalDate) : 'this date'}.
+                          </p>
+                          {selectedCalDate && (
+                            <div className="flex flex-wrap items-center justify-center gap-2">
                               <button
                                 type="button"
-                                disabled={busyId === it.id}
-                                onClick={(e) => handleApprove(e, it)}
-                                className="px-2 py-1 rounded-lg bg-money-accent-soft text-money-accent text-[11px] font-bold cursor-pointer"
+                                onClick={() => onAddScheduled('bill', selectedCalDate)}
+                                className="px-2.5 py-1.5 rounded-lg bg-money-inset hover:bg-money-field border border-money-line text-money-ink text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                               >
-                                {it.is_due ? 'Approve' : 'Enter'}
+                                <Plus className="w-3 h-3 text-money-accent" /> Bill on{' '}
+                                {formatDateShort(selectedCalDate)}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onAddScheduled('paycheck', selectedCalDate)}
+                                className="px-2.5 py-1.5 rounded-lg bg-money-positive-soft text-money-positive-ink text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" /> Paycheck
                               </button>
                             </div>
-                          </div>
-                        ))}
+                          )}
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-money-divider">
+                          {activeDayScheduled.map((it, idx) => {
+                            const canApproveCurrent = it.next_date === selectedCalDate || it.is_due;
+                            return (
+                              <div
+                                key={`day-sched-${it.id}-${idx}`}
+                                onClick={() => onEditScheduled(it)}
+                                className="px-4 py-3 flex items-center justify-between gap-2.5 hover:bg-money-inset/55 cursor-pointer"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <PayeeLogo
+                                    name={it.payee || 'Scheduled'}
+                                    logoDomain={it.payee_logo_domain}
+                                    isTransfer={Boolean(it.transfer_account_id)}
+                                    size="sm"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-sm font-semibold text-money-ink truncate">
+                                        {it.payee || 'Scheduled'}
+                                      </span>
+                                      {it.is_due && it.next_date === selectedCalDate && (
+                                        <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold uppercase bg-money-caution-soft text-money-caution-ink shrink-0">
+                                          Due
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] text-money-muted truncate">
+                                      {it.account_name} · {formatFrequency(it.frequency, true)}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span
+                                    className={`text-xs font-extrabold tabular-nums ${
+                                      it.amount > 0 ? 'text-money-positive-ink' : 'text-money-ink'
+                                    }`}
+                                  >
+                                    {it.amount > 0
+                                      ? `+${formatCurrency(it.amount)}`
+                                      : `−${formatCurrency(Math.abs(it.amount))}`}
+                                  </span>
+                                  {canApproveCurrent && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={busyId === it.id}
+                                        onClick={(e) => handleApprove(e, it)}
+                                        className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                                          it.is_due
+                                            ? 'bg-money-positive text-white hover:bg-money-positive-hover'
+                                            : 'bg-money-accent-soft text-money-accent'
+                                        }`}
+                                      >
+                                        {it.is_due ? 'Approve' : 'Enter'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busyId === it.id}
+                                        onClick={(e) => handleSkip(e, it)}
+                                        title="Skip next occurrence"
+                                        className="p-1 rounded-lg text-money-muted hover:text-money-ink hover:bg-money-inset cursor-pointer"
+                                      >
+                                        <SkipForward className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          {activeDayPosted.map((tx) => (
+                            <div
+                              key={`day-posted-${tx.id}`}
+                              onClick={() => onEditTransaction?.(tx)}
+                              className="px-4 py-2.5 flex items-center justify-between gap-2.5 bg-money-inset/30 hover:bg-money-inset/65 cursor-pointer"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <PayeeLogo
+                                  name={tx.payee || 'Posted'}
+                                  logoDomain={tx.payee_logo_domain}
+                                  isTransfer={Boolean(tx.transfer_account_id)}
+                                  size="sm"
+                                />
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-xs font-semibold text-money-ink truncate">
+                                      {tx.payee ||
+                                        (tx.transfer_account_id
+                                          ? `Transfer: ${tx.transfer_account_name}`
+                                          : 'Transaction')}
+                                    </span>
+                                    <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold uppercase bg-money-positive-soft text-money-positive-ink shrink-0">
+                                      Posted
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-money-muted truncate">
+                                    {tx.account_name}
+                                    {tx.category_name ? ` · ${tx.category_name}` : ''}
+                                  </div>
+                                </div>
+                              </div>
+                              <span
+                                className={`text-xs font-bold tabular-nums shrink-0 ${
+                                  tx.amount > 0 ? 'text-money-positive-ink' : 'text-money-ink-secondary'
+                                }`}
+                              >
+                                {tx.amount > 0
+                                  ? `+${formatCurrency(tx.amount)}`
+                                  : `−${formatCurrency(Math.abs(tx.amount))}`}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+
+                    {/* Card 2: Chronological Month Timeline Agenda */}
+                    <section className="money-card rounded-2xl bg-money-paper border border-money-line overflow-hidden">
+                      <div className="px-4 py-2.5 bg-money-inset border-b border-money-line flex items-center justify-between">
+                        <span className="text-xs font-extrabold uppercase tracking-wider text-money-ink">
+                          {formatMonthLabel(calMonth)} Timeline
+                        </span>
+                        <span className="text-[11px] font-semibold text-money-muted tabular-nums">
+                          {monthOccs.length} occurrence{monthOccs.length === 1 ? '' : 's'}
+                        </span>
                       </div>
-                    )}
-                  </section>
+
+                      {monthOccs.length === 0 ? (
+                        <div className="p-5 text-center text-xs text-money-muted">
+                          No scheduled occurrences in {formatMonthLabel(calMonth)}.
+                        </div>
+                      ) : (
+                        <div className="max-h-[360px] overflow-y-auto divide-y divide-money-divider">
+                          {monthOccs.map((occ, idx) => {
+                            const it = occ.item;
+                            const diffDays = daysBetweenISO(todayISO, occ.date);
+                            const relLabel =
+                              diffDays < 0
+                                ? `${Math.abs(diffDays)}d overdue`
+                                : diffDays === 0
+                                  ? 'Today'
+                                  : diffDays === 1
+                                    ? 'Tomorrow'
+                                    : `In ${diffDays}d`;
+                            const projAfter =
+                              occ.date >= todayISO
+                                ? projectedBalanceByDate.get(occ.date) ?? null
+                                : null;
+                            const isSelectedRow = occ.date === selectedCalDate;
+                            const isDueNow = Boolean(it.is_due && it.next_date === occ.date);
+
+                            return (
+                              <button
+                                key={`agenda-${it.id}-${occ.date}-${idx}`}
+                                type="button"
+                                onClick={() => setSelectedCalDate(occ.date)}
+                                className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-2.5 transition cursor-pointer ${
+                                  isSelectedRow
+                                    ? 'bg-money-accent-soft/75'
+                                    : 'hover:bg-money-inset/55'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div className="w-12 shrink-0 text-center px-1.5 py-1 rounded-lg bg-money-inset border border-money-line">
+                                    <div className="text-[10px] font-extrabold uppercase text-money-ink leading-none">
+                                      {formatDateShort(occ.date)}
+                                    </div>
+                                    <div
+                                      className={`text-[9px] font-bold mt-0.5 leading-none ${
+                                        isDueNow || diffDays <= 0
+                                          ? 'text-money-caution-ink'
+                                          : 'text-money-muted'
+                                      }`}
+                                    >
+                                      {isDueNow && diffDays === 0 ? 'Due' : relLabel}
+                                    </div>
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-bold text-money-ink truncate">
+                                      {it.payee || (isPaycheck(it) ? 'Paycheck' : 'Scheduled')}
+                                    </div>
+                                    <div className="text-[10.5px] text-money-muted truncate">
+                                      {it.account_name}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="text-right shrink-0 tabular-nums">
+                                  <div
+                                    className={`text-xs font-extrabold ${
+                                      it.amount > 0 ? 'text-money-positive-ink' : 'text-money-ink'
+                                    }`}
+                                  >
+                                    {it.amount > 0
+                                      ? `+${formatCurrency(it.amount)}`
+                                      : `−${formatCurrency(Math.abs(it.amount))}`}
+                                  </div>
+                                  {projAfter !== null && (
+                                    <div
+                                      className={`text-[10px] font-semibold ${
+                                        projAfter < 0 ? 'text-money-danger-ink' : 'text-money-muted'
+                                      }`}
+                                    >
+                                      Bal {formatChipCurrency(Math.abs(projAfter), projAfter < 0 ? '−' : '')}
+                                    </div>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
+                  </div>
                 </div>
               </div>
             );
