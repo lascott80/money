@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Check, Plus, X } from 'lucide-react';
 import type { PayeeInfo } from '../lib/types';
+import { isEscapeEvent, markEscapeHandledOnKeyDown } from '../lib/escapeKey';
 
 interface PayeeComboboxProps {
   value: string;
@@ -101,21 +102,41 @@ export function PayeeCombobox({
     });
   };
 
+  const closeAndReset = () => {
+    setOpen(false);
+    setHasNavigated(false);
+    if (!allowCreate) setQuery(value);
+    inputRef.current?.blur();
+  };
+
   useEffect(() => {
     if (!open) return;
-    const onKeyCapture = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (!triggerRef.current || triggerRef.current.getClientRects().length === 0) return;
+    const isVisible = () => {
+      if (!triggerRef.current) return false;
+      const rect = triggerRef.current.getBoundingClientRect();
+      return rect.width > 0 || rect.height > 0;
+    };
+    const onKeyDownCapture = (e: KeyboardEvent) => {
+      if (!isEscapeEvent(e) || !isVisible()) return;
+      markEscapeHandledOnKeyDown();
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
-      setOpen(false);
-      setHasNavigated(false);
-      if (!allowCreate) setQuery(value);
-      inputRef.current?.blur();
+      closeAndReset();
     };
-    window.addEventListener('keydown', onKeyCapture, true);
-    return () => window.removeEventListener('keydown', onKeyCapture, true);
+    const onKeyUpCapture = (e: KeyboardEvent) => {
+      if (!isEscapeEvent(e) || !isVisible()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      closeAndReset();
+    };
+    window.addEventListener('keydown', onKeyDownCapture, true);
+    window.addEventListener('keyup', onKeyUpCapture, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDownCapture, true);
+      window.removeEventListener('keyup', onKeyUpCapture, true);
+    };
   }, [open, allowCreate, value]);
 
   useEffect(() => {
@@ -199,13 +220,11 @@ export function PayeeCombobox({
         if (target) choosePayee(target);
         else if (allowCreate) chooseCreate();
       }
-    } else if (e.key === 'Escape') {
+    } else if (isEscapeEvent(e)) {
+      markEscapeHandledOnKeyDown();
       e.preventDefault();
       e.stopPropagation();
-      setOpen(false);
-      setHasNavigated(false);
-      if (!allowCreate) setQuery(value);
-      inputRef.current?.blur();
+      closeAndReset();
     } else if (e.key === 'Tab') {
       if (hasNavigated || (!allowCreate && trimmedQuery.length > 0)) {
         if (showCreateRow && highlightIdx === 0) {
@@ -258,6 +277,13 @@ export function PayeeCombobox({
             }
           }}
           onKeyDown={handleKeyDown}
+          onKeyUp={(e) => {
+            if (open && isEscapeEvent(e)) {
+              e.preventDefault();
+              e.stopPropagation();
+              closeAndReset();
+            }
+          }}
           className={`w-full pr-7 bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-slate-900 dark:text-slate-100 outline-none focus:border-money-focus disabled:opacity-50 ${sizeClass}`}
         />
         {query && !disabled ? (

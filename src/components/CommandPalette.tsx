@@ -22,6 +22,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useUndo } from '../context/UndoContext';
 import { formatCurrency } from '../lib/format';
 import type { Account, CategoryGroup, PayeeInfo } from '../lib/types';
+import { isEscapeEvent, markEscapeHandledOnKeyDown } from '../lib/escapeKey';
 import { AccountLogo, PayeeLogo } from './BrandLogo';
 import type { NavTab } from './Layout';
 
@@ -314,14 +315,25 @@ export function CommandPalette({
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEscapeEvent(e)) {
+        markEscapeHandledOnKeyDown();
         e.preventDefault();
         onClose();
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (isEscapeEvent(e)) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
   }, [open, onClose]);
 
   if (!open) return null;

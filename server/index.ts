@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { initDb } from './db.js';
@@ -36,13 +36,27 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, '../dist');
 
 if (fs.existsSync(distDir)) {
+  const serveIndexHtml = (c: Context) => {
+    const html = fs.readFileSync(path.join(distDir, 'index.html'), 'utf-8');
+    return c.html(html, 200, {
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      Pragma: 'no-cache',
+      Expires: '0',
+    });
+  };
+
+  app.get('/', serveIndexHtml);
+  app.get('/index.html', serveIndexHtml);
+  app.use('/assets/*', async (c, next) => {
+    await next();
+    c.res.headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+  });
   app.use('*', serveStatic({ root: './dist' }));
   app.get('*', (c) => {
     if (c.req.path.startsWith('/api/')) {
       return c.json({ error: 'Not found' }, 404);
     }
-    const html = fs.readFileSync(path.join(distDir, 'index.html'), 'utf-8');
-    return c.html(html);
+    return serveIndexHtml(c);
   });
 }
 

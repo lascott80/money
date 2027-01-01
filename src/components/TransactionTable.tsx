@@ -30,6 +30,7 @@ import {
   type Transaction,
 } from '../lib/types';
 import { useUndo } from '../context/UndoContext';
+import { isEscapeEvent, markEscapeHandledOnKeyDown } from '../lib/escapeKey';
 import { PayeeLogo } from './BrandLogo';
 import { CategoryCombobox } from './CategoryCombobox';
 import { PayeeCombobox } from './PayeeCombobox';
@@ -811,7 +812,15 @@ export function TransactionTable({
     if (e.key === 'Enter') {
       e.preventDefault();
       submitInline(false);
-    } else if (e.key === 'Escape') {
+    } else if (isEscapeEvent(e)) {
+      markEscapeHandledOnKeyDown();
+      e.preventDefault();
+      onCloseInlineAdd();
+    }
+  };
+
+  const handleInlineKeyUp = (e: React.KeyboardEvent) => {
+    if (isEscapeEvent(e)) {
       e.preventDefault();
       onCloseInlineAdd();
     }
@@ -889,12 +898,19 @@ export function TransactionTable({
           key={tx.id}
           onClick={(e) => e.stopPropagation()}
           onKeyDown={(e) => {
-            if (e.key === 'Escape') {
+            if (isEscapeEvent(e)) {
+              markEscapeHandledOnKeyDown();
               e.preventDefault();
               setInlineRowEdit(null);
             } else if (e.key === 'Enter') {
               e.preventDefault();
               void commitInlineRowEdit(tx);
+            }
+          }}
+          onKeyUp={(e) => {
+            if (isEscapeEvent(e)) {
+              e.preventDefault();
+              setInlineRowEdit(null);
             }
           }}
           style={{ boxShadow: 'inset 3px 0 0 var(--money-focus)' }}
@@ -1723,6 +1739,7 @@ export function TransactionTable({
               <>
                 <tr
                   onKeyDown={handleInlineKeyDown}
+                  onKeyUp={handleInlineKeyUp}
                   style={{ boxShadow: 'inset 3px 0 0 var(--money-focus)' }}
                   className="bg-money-accent-soft border-b border-money-focus/30"
                 >

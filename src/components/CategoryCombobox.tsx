@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Check, X } from 'lucide-react';
 import type { Account, CategoryGroup } from '../lib/types';
+import { isEscapeEvent, markEscapeHandledOnKeyDown } from '../lib/escapeKey';
 
 export interface CategoryOption {
   value: string;
@@ -166,24 +167,44 @@ export function CategoryCombobox({
     return () => cancelAnimationFrame(raf);
   }, [autoOpen]);
 
-  // Intercept Escape globally in capture phase while open so Escape always closes/cancels the dropdown
-  // (even if focus moved to the menu scrollbar, and without closing parent modals or inline rows)
+  const closeAndCancel = () => {
+    setOpen(false);
+    setQuery('');
+    setHasNavigated(false);
+    inputRef.current?.blur();
+    onCancelRef.current?.();
+  };
+
+  // Intercept Escape globally in capture phase (both keydown and keyup for macOS Safari Full-Screen,
+  // where WebKit swallows Escape keydown and only dispatches keyup)
   useEffect(() => {
     if (!open) return;
-    const onKeyCapture = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (!triggerRef.current || triggerRef.current.getClientRects().length === 0) return;
+    const isVisible = () => {
+      if (!triggerRef.current) return false;
+      const rect = triggerRef.current.getBoundingClientRect();
+      return rect.width > 0 || rect.height > 0;
+    };
+    const onKeyDownCapture = (e: KeyboardEvent) => {
+      if (!isEscapeEvent(e) || !isVisible()) return;
+      markEscapeHandledOnKeyDown();
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
-      setOpen(false);
-      setQuery('');
-      setHasNavigated(false);
-      inputRef.current?.blur();
-      onCancelRef.current?.();
+      closeAndCancel();
     };
-    window.addEventListener('keydown', onKeyCapture, true);
-    return () => window.removeEventListener('keydown', onKeyCapture, true);
+    const onKeyUpCapture = (e: KeyboardEvent) => {
+      if (!isEscapeEvent(e) || !isVisible()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      closeAndCancel();
+    };
+    window.addEventListener('keydown', onKeyDownCapture, true);
+    window.addEventListener('keyup', onKeyUpCapture, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDownCapture, true);
+      window.removeEventListener('keyup', onKeyUpCapture, true);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -276,14 +297,11 @@ export function CategoryCombobox({
       e.stopPropagation();
       const target = filteredOptions[highlightIdx];
       if (target) choose(target);
-    } else if (e.key === 'Escape') {
+    } else if (isEscapeEvent(e)) {
+      markEscapeHandledOnKeyDown();
       e.preventDefault();
       e.stopPropagation();
-      setOpen(false);
-      setQuery('');
-      setHasNavigated(false);
-      inputRef.current?.blur();
-      onCancel?.();
+      closeAndCancel();
     } else if (e.key === 'Tab') {
       if (query.trim().length > 0 || hasNavigated) {
         const target = filteredOptions[highlightIdx];
@@ -349,6 +367,13 @@ export function CategoryCombobox({
             setQuery(e.target.value);
           }}
           onKeyDown={handleKeyDown}
+          onKeyUp={(e) => {
+            if (open && isEscapeEvent(e)) {
+              e.preventDefault();
+              e.stopPropagation();
+              closeAndCancel();
+            }
+          }}
           className={`w-full pr-7 bg-money-field dark:bg-slate-900 border border-money-line dark:border-slate-700 text-slate-900 dark:text-slate-100 outline-none focus:border-money-focus disabled:opacity-50 ${sizeClass}`}
         />
         {open && query ? (
@@ -365,11 +390,27 @@ export function CategoryCombobox({
             <X className="w-3.5 h-3.5" />
           </button>
         ) : (
-          <ChevronDown
-            className={`w-3.5 h-3.5 text-money-muted absolute right-2 pointer-events-none transition ${
-              open ? 'rotate-180 text-money-accent' : ''
-            }`}
-          />
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={open ? 'Close category menu' : 'Open category menu'}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (open) {
+                closeAndCancel();
+              } else if (!disabled) {
+                setOpen(true);
+                setQuery('');
+                inputRef.current?.focus();
+              }
+            }}
+            className="absolute right-2 text-money-muted hover:text-money-ink cursor-pointer"
+          >
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition ${open ? 'rotate-180 text-money-accent' : ''}`}
+            />
+          </button>
         )}
       </div>
 

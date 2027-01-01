@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { centsToInputString, evaluateCurrencyExpression, formatCurrency } from '../lib/format';
 import { BudgetKeypad, type KeypadQuickAction } from './BudgetKeypad';
+import { isEscapeEvent, markEscapeHandledOnKeyDown } from '../lib/escapeKey';
 
 export function shouldUseTouchCurrencyKeypad(): boolean {
   return (
@@ -55,19 +56,34 @@ export function TouchCurrencyField({
   const rawCents = evaluateCurrencyExpression(value);
   const previewCents = allowNegative ? rawCents : Math.max(0, rawCents);
 
-  // Intercept Escape before ResponsiveModal closes the parent sheet
+  // Intercept Escape before ResponsiveModal closes the parent sheet (both keydown and keyup for macOS Safari Full-Screen)
   useEffect(() => {
     if (!open) return;
-    const onKeyCapture = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+    const onKeyDownCapture = (e: KeyboardEvent) => {
+      if (isEscapeEvent(e)) {
+        markEscapeHandledOnKeyDown();
         e.preventDefault();
+        e.stopPropagation();
         e.stopImmediatePropagation();
         onChange(initialVal);
         setOpen(false);
       }
     };
-    window.addEventListener('keydown', onKeyCapture, true);
-    return () => window.removeEventListener('keydown', onKeyCapture, true);
+    const onKeyUpCapture = (e: KeyboardEvent) => {
+      if (isEscapeEvent(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        onChange(initialVal);
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDownCapture, true);
+    window.addEventListener('keyup', onKeyUpCapture, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDownCapture, true);
+      window.removeEventListener('keyup', onKeyUpCapture, true);
+    };
   }, [open, initialVal, onChange]);
 
   const openKeypad = () => {

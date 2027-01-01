@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { isEscapeEvent, markEscapeHandledOnKeyDown } from '../lib/escapeKey';
 
 interface ResponsiveModalProps {
   opened: boolean;
@@ -100,11 +101,25 @@ export function ResponsiveModal({
 
   useEffect(() => {
     if (!opened) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && (!inline || dialogRef.current?.contains(e.target as Node))) onClose();
+    const matchesScope = (e: KeyboardEvent) =>
+      !inline || Boolean(dialogRef.current?.contains(e.target as Node));
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEscapeEvent(e) && matchesScope(e)) {
+        markEscapeHandledOnKeyDown();
+        onClose();
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (isEscapeEvent(e) && matchesScope(e)) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
   }, [opened, inline, onClose]);
 
   if (!opened) return null;
